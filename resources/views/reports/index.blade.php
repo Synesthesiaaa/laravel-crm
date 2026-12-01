@@ -75,6 +75,10 @@
                     </span>
                     <span x-text="loading ? 'Loading...' : 'Refresh Reports'">Refresh Reports</span>
                 </button>
+                <div x-show="mode !== 'live'" class="flex flex-wrap gap-2">
+                    <button type="button" class="btn-secondary" @click="downloadReport('pdf')" :disabled="!canDownloadReport">Download PDF</button>
+                    <button type="button" class="btn-secondary" @click="downloadReport('jpg')" :disabled="!canDownloadReport">Download JPG</button>
+                </div>
             </div>
         </div>
 
@@ -275,8 +279,14 @@
                         <dd class="mt-2 text-2xl font-bold text-[var(--color-on-surface)] tabular-nums" x-text="formatNumber(dashboard.dispo.summary.totalCalls)"></dd>
                     </div>
                     <div class="min-w-0 border-b border-[var(--color-border)] p-4 sm:p-5">
-                        <dt class="report-metric-label">Contact and Abandoned Rates</dt>
-                        <dd class="mt-2 text-sm text-[var(--color-on-surface-muted)]">Unavailable. Requires verified call outcomes.</dd>
+                        <dt class="report-metric-label">Contact Rate</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(leadReport.contact_rate, leadReport.inventory?.touched)"></dd>
+                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Agent-connected leads / touched leads since list reset</dd>
+                        <dt class="report-metric-label mt-3">Abandoned Rate</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(leadReport.abandoned_rate, leadReport.human_answered_calls)"></dd>
+                        <dd class="text-xs text-[var(--color-on-surface-muted)]">No-agent drops / human-answered outbound calls</dd>
+                        <dt class="report-metric-label mt-3">Sales Dispositions</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="reportCount(leadReport.sales_calls)"></dd>
                     </div>
                     <div class="min-w-0 border-b border-[var(--color-border)] p-4 sm:border-b-0 sm:border-r sm:p-5">
                         <dt class="report-metric-label">Calls per Agent</dt>
@@ -316,6 +326,8 @@
             </template>
         </div>
     </section>
+
+    @include('reports.lead-lists')
 
     <section class="report-section-shell">
         <div class="report-section-header">
@@ -504,6 +516,17 @@
                         <p class="mt-2 text-sm font-semibold text-[var(--color-on-surface)]" x-text="dashboard.scopeLabel"></p>
                     </div>
                 </div>
+                <div x-show="leadReport.sales_dispositions?.length" class="mt-4">
+                    <p class="report-metric-label">Sales-Tagged Dispositions</p>
+                    <ul class="mt-2 space-y-1 text-sm">
+                        <template x-for="sale in leadReport.sales_dispositions || []" :key="sale.code">
+                            <li class="flex justify-between gap-3">
+                                <span x-text="sale.code"></span>
+                                <span class="tabular-nums" x-text="formatNumber(sale.count)"></span>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
             </div>
         </div>
 
@@ -632,6 +655,9 @@ window.telephonyReports = function () {
         loading: false,
         errorMessage: '',
         activeRequestKey: '',
+        leadReport: {},
+        exportSnapshot: null,
+        downloadingReport: false,
         pollInterval: null,
         requestController: null,
         liveHistory: [],
@@ -820,6 +846,8 @@ window.telephonyReports = function () {
             return this.dashboardSnapshotKey === this.reportRequestKey();
         },
 
+        @include('reports.download-script')
+
         async refreshAll() {
             const key = this.reportRequestKey();
             if (this.requestController && this.activeRequestKey === key) {
@@ -840,6 +868,7 @@ window.telephonyReports = function () {
                     params: {
                         ...this.filters,
                         campaign: this.filters.crm_campaign,
+                        include_lead_report: this.mode === 'live' ? undefined : 1,
                     },
                     signal: controller.signal,
                 });
@@ -999,6 +1028,8 @@ window.telephonyReports = function () {
             const dispositions = data.dispositions || { labels: [], values: [], percentages: [] };
             const dispositionRows = Array.isArray(data.disposition_rows) ? data.disposition_rows : [];
             const agents = Array.isArray(data.agents) ? data.agents : [];
+            this.leadReport = data.lead_report || {};
+            this.exportSnapshot = data.export || null;
 
             this.dashboard.availability = data.availability || this.dashboard.availability;
             if (Array.isArray(data.campaign_scope?.campaign_codes)) {
@@ -1014,7 +1045,7 @@ window.telephonyReports = function () {
             this.dashboard.sourceLabel = ['VICIdial', timezone, observed && 'Fetched ' + observed, scope.days_open && 'Provisional']
                 .filter(Boolean).join(' · ');
             this.dashboard.reconciliationLabel = scope.reconciliation === 'approved'
-                ? 'Campaign approved for reporting'
+                ? 'Call totals reconciled with native VICIdial'
                 : 'Native VICIdial reconciliation pending';
             this.dashboard.overview = {
                 ...this.dashboard.overview,

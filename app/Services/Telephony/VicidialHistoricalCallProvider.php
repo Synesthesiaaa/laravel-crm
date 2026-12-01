@@ -13,6 +13,17 @@ use Throwable;
 
 class VicidialHistoricalCallProvider
 {
+    public function withConnection(VicidialServer $server, callable $read): mixed
+    {
+        $connection = $this->makeConnection($server);
+
+        try {
+            return $read($connection);
+        } finally {
+            $this->disconnect($connection);
+        }
+    }
+
     private const OUTBOUND_TABLE = 'vicidial_log';
 
     private const INBOUND_TABLE = 'vicidial_closer_log';

@@ -165,6 +165,7 @@ Route::middleware(['auth', 'campaign'])->group(function () {
     Route::get('api/attendance/current', [\App\Http\Controllers\Api\AttendanceStatusController::class, 'current'])->name('api.attendance.current')->middleware('throttle:api');
     Route::middleware('role:Team Leader,Admin,Super Admin')->group(function () {
         Route::get('reports', [ReportsController::class, 'index'])->name('reports.index');
+        Route::post('reports/download', [ReportsController::class, 'download'])->name('reports.download')->middleware('throttle:api');
         Route::get('/operations-insights', [OperationsInsightsController::class, 'index'])->name('operations-insights');
         Route::get('/api/operations-insights', [OperationsInsightsController::class, 'data'])
             ->middleware('throttle:60,1')

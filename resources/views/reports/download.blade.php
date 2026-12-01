@@ -1,0 +1,53 @@
+@php
+    $summary = $report['summary'];
+    $outcomes = $report['leads'];
+    $inventory = $outcomes['inventory'];
+    $number = static fn ($value) => $value === null ? 'Unavailable' : number_format($value);
+    $rate = static fn ($value, $total) => $total === 0 ? '—' : ($value === null ? 'Unavailable' : number_format($value, 2).'%');
+@endphp
+<h1>VICIdial Reports</h1>
+<p><b>CRM Campaign</b> {{ $report['campaign'] }}<br />
+<b>VICIdial Campaigns</b> {{ $report['mapped_campaigns'] }}<br />
+<b>Call Period</b> {{ $report['start'] }} to {{ $report['end'] }} ({{ $report['timezone'] }})<br />
+<b>Disposition Scope</b> {{ str_replace('_', ' ', $report['disposition_scope']) }}
+@if($report['ingroups'])<br /><b>In-groups</b> {{ $report['ingroups'] }}@endif
+@if($report['observed_at'])<br /><b>Call Report Fetched</b> {{ $report['observed_at'] }}@endif
+@if($report['provisional'] || $report['reconciliation'] !== 'approved')
+<br />{{ $report['provisional'] ? 'Provisional period. ' : '' }}{{ $report['reconciliation'] !== 'approved' ? 'Native VICIdial reconciliation pending.' : '' }}
+@endif
+</p>
+<h2>Report Summary</h2>
+<p><b>Touched Leads</b> {{ $number($inventory['touched'] ?? null) }} &nbsp; <b>Untouched Leads</b> {{ $number($inventory['untouched'] ?? null) }} &nbsp; <b>Active Leads</b> {{ $number($inventory['active'] ?? null) }}<br />
+<b>Call Attempts</b> {{ $number($summary['total_calls']) }} &nbsp; <b>Answered Attempts</b> {{ $number($summary['answered_calls']) }} &nbsp; <b>Answer Rate</b> {{ $summary['answer_rate'] === null ? 'Unavailable' : number_format($summary['answer_rate'], 2).'%' }}<br />
+<b>Calls Matching Disposition Filter</b> {{ $number($summary['disposition_calls']) }} &nbsp; <b>Agents With Activity</b> {{ $number($summary['agents_with_activity']) }}<br />
+<b>Contact Rate</b> {{ $rate($outcomes['contact_rate'], $inventory['touched'] ?? null) }} ({{ $number($outcomes['connected_leads']) }} agent-connected leads / {{ $number($inventory['touched'] ?? null) }} touched leads since list reset)<br />
+<b>Abandoned Rate</b> {{ $rate($outcomes['abandoned_rate'], $outcomes['human_answered_calls']) }} ({{ $number($outcomes['abandoned_calls']) }} no-agent drops / {{ $number($outcomes['human_answered_calls']) }} human-answered outbound calls)<br />
+<b>Sales Dispositions</b> {{ $number($outcomes['sales_calls']) }}</p>
+@if($outcomes['sales_dispositions'])
+    <p>{{ collect($outcomes['sales_dispositions'])->map(fn ($row) => $row['code'].' '.$number($row['count']))->join(' · ') }}</p>
+@endif
+<h2>VICIdial Lead Lists</h2>
+@if($inventory)
+    <p><b>Inventory as of</b> {{ $inventory['as_of'] }}<br />Touched and untouched reflect each list’s last reset. Active leads are leads in enabled lists.</p>
+    @forelse($inventory['lists'] as $list)
+        <h3>{{ $list['id'] }} · {{ $list['name'] }} ({{ $list['campaign'] }})</h3>
+        <p>{{ $list['enabled'] ? 'Enabled' : 'Disabled' }} &nbsp; <b>Total</b> {{ $number($list['total']) }} &nbsp; <b>Touched</b> {{ $number($list['touched']) }} &nbsp; <b>Untouched</b> {{ $number($list['untouched']) }}</p>
+        @if($list['statuses'])
+            <table border="1" cellpadding="4">
+                <thead><tr bgcolor="#e8eef6"><th width="20%">Disposition</th><th width="15%">Touched</th><th width="15%">Untouched</th><th width="50%">Call attempts × leads</th></tr></thead>
+                @foreach($list['statuses'] as $status)
+                    <tr>
+                        <td width="20%">{{ $status['code'] ?: 'Unspecified' }}</td>
+                        <td width="15%">{{ $number($status['touched']) }}</td>
+                        <td width="15%">{{ $number($status['untouched']) }}</td>
+                        <td width="50%">{{ collect($status['attempts'])->map(fn ($row) => ($row['count'] === 100 ? '100+' : $row['count']).' × '.$number($row['leads']))->join(', ') }}</td>
+                    </tr>
+                @endforeach
+            </table>
+        @endif
+    @empty
+        <p>No VICIdial lists match the selected campaigns.</p>
+    @endforelse
+@else
+    <p>Lead inventory unavailable.</p>
+@endif

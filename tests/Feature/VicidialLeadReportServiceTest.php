@@ -1,0 +1,136 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Campaign;
+use App\Models\CampaignVicidialMapping;
+use App\Models\VicidialServer;
+use App\Services\Telephony\VicidialCampaignScope;
+use App\Services\Telephony\VicidialHistoricalCallProvider;
+use App\Services\Telephony\VicidialLeadReportService;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class VicidialLeadReportServiceTest extends TestCase
+{
+    public function test_it_counts_the_scoped_list_inventory_and_call_outcomes(): void
+    {
+        $this->travelTo(Carbon::parse('2026-08-15 10:00:00', 'Asia/Manila'));
+        $db = $this->source();
+        $service = $this->service($db);
+        $scope = $this->scope();
+        $report = $service->report($scope, $this->report());
+
+        $this->assertSame(5, $report['inventory']['total']);
+        $this->assertSame(3, $report['inventory']['touched']);
+        $this->assertSame(2, $report['inventory']['untouched']);
+        $this->assertSame(4, $report['inventory']['active']);
+        $this->assertSame(['101', '102', '103'], array_column($report['inventory']['lists'], 'id'));
+        $this->assertSame(0, $report['inventory']['lists'][2]['total']);
+        $this->assertSame(
+            [['count' => 100, 'leads' => 1]],
+            collect($report['inventory']['lists'][0]['statuses'])->firstWhere('code', 'NA')['attempts'],
+        );
+        $this->assertSame(1, $report['connected_leads']);
+        $this->assertSame(33.33, $report['contact_rate']);
+        $this->assertSame(5, $report['human_answered_calls']);
+        $this->assertSame(2, $report['abandoned_calls']);
+        $this->assertSame(40.0, $report['abandoned_rate']);
+        $this->assertSame(3, $report['sales_calls']);
+        $this->assertSame([['code' => 'CUSTOM', 'count' => 3]], $report['sales_dispositions']);
+
+        $db->table('vicidial_admin_log')->where('record_id', '101')->delete();
+        $missingReset = $service->report($scope, $this->report());
+        $this->assertNull($missingReset['contact_rate']);
+        $this->assertSame(40.0, $missingReset['abandoned_rate']);
+        $this->assertSame(3, $missingReset['inventory']['touched']);
+    }
+
+    private function service(Connection $db): VicidialLeadReportService
+    {
+        $provider = new class($db) extends VicidialHistoricalCallProvider
+        {
+            public function __construct(private Connection $db) {}
+
+            protected function makeConnection(VicidialServer $server): Connection
+            {
+                return $this->db;
+            }
+
+            protected function disconnect(Connection $connection): void {}
+        };
+
+        return new VicidialLeadReportService($provider);
+    }
+
+    private function scope(): VicidialCampaignScope
+    {
+        return new VicidialCampaignScope(
+            new Campaign(['code' => 'crm']),
+            new VicidialServer(['db_host' => 'fixture']),
+            collect(['CAMP_A', 'CAMP_B'])->map(fn ($campaign) => new CampaignVicidialMapping([
+                'vicidial_campaign_code' => $campaign,
+                'is_enabled' => true,
+                'status' => CampaignVicidialMapping::STATUS_ACTIVE,
+            ])),
+        );
+    }
+
+    private function report(): array
+    {
+        return [
+            'filters' => ['campaigns' => 'CAMP_A|CAMP_B|OTHER', 'timezone' => 'Asia/Manila'],
+            'report_scope' => ['start' => '2026-08-14T00:00:00+08:00', 'end_exclusive' => '2026-08-15T00:00:00+08:00'],
+            'disposition_summary' => ['total_calls' => 8],
+            'disposition_rows' => [
+                ['campaign' => 'CAMP_A', 'metrics' => [['label' => 'CUSTOM', 'value' => 3]]],
+                ['campaign' => 'CAMP_B', 'metrics' => [['label' => 'CUSTOM', 'value' => 5]]],
+            ],
+        ];
+    }
+
+    private function source(): Connection
+    {
+        $db = DB::build(['driver' => 'sqlite', 'database' => ':memory:']);
+        $db->unprepared(<<<'SQL'
+            CREATE TABLE vicidial_lists (list_id INTEGER PRIMARY KEY, list_name TEXT, campaign_id TEXT, active TEXT);
+            CREATE TABLE vicidial_list (lead_id INTEGER PRIMARY KEY, list_id INTEGER, status TEXT, called_count INTEGER, called_since_last_reset TEXT);
+            CREATE TABLE vicidial_log (uniqueid TEXT PRIMARY KEY, lead_id INTEGER, list_id INTEGER, campaign_id TEXT, status TEXT, term_reason TEXT, call_date TEXT);
+            CREATE TABLE vicidial_log_archive AS SELECT * FROM vicidial_log;
+            CREATE TABLE vicidial_agent_log (uniqueid TEXT, lead_id INTEGER, campaign_id TEXT, user TEXT, talk_epoch INTEGER, talk_sec INTEGER);
+            CREATE TABLE vicidial_agent_log_archive AS SELECT * FROM vicidial_agent_log;
+            CREATE TABLE vicidial_admin_log (record_id TEXT, event_section TEXT, event_code TEXT, event_date TEXT);
+            CREATE TABLE vicidial_statuses (status TEXT, human_answered TEXT, sale TEXT);
+            CREATE TABLE vicidial_campaign_statuses (status TEXT, human_answered TEXT, sale TEXT, campaign_id TEXT);
+            INSERT INTO vicidial_lists VALUES (101, 'Current', 'CAMP_A', 'Y'), (102, 'Disabled', 'CAMP_B', 'N'), (103, 'Empty', 'CAMP_B', 'Y'), (105, 'Outside scope', 'OTHER', 'Y');
+            INSERT INTO vicidial_list VALUES
+                (1, 101, 'CUSTOM', 2, 'Y2'), (2, 101, 'NA', 105, 'Y1'), (3, 101, 'NEW', 0, 'N'),
+                (4, 102, 'DROP', 1, 'D'), (5, 105, 'SALE', 1, 'Y'), (6, 101, 'NEW', 0, 'N');
+            INSERT INTO vicidial_admin_log VALUES
+                ('101', 'LISTS', 'ADMIN RESET LIST', '2026-08-14 08:00:00'),
+                ('101', 'LISTS', 'ADMIN API RESET LIST FAILED', '2026-08-14 10:00:00'),
+                ('102', 'LISTS', 'ADMIN API ADD LIST', '2026-08-14 08:30:00');
+            INSERT INTO vicidial_statuses VALUES ('CUSTOM', 'Y', 'N'), ('DROP', 'N', 'N'), ('NA', 'N', 'N');
+            INSERT INTO vicidial_campaign_statuses VALUES ('CUSTOM', 'Y', 'Y', 'CAMP_A');
+            INSERT INTO vicidial_log VALUES
+                ('one', 1, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 09:00:00'),
+                ('two', 1, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 09:15:00'),
+                ('no-agent', 2, 101, 'CAMP_A', 'DROP', 'QUEUETIMEOUT', '2026-08-14 09:30:00'),
+                ('no-answer', 2, 101, 'CAMP_A', 'NA', 'NONE', '2026-08-14 09:35:00'),
+                ('old', 2, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 07:59:00'),
+                ('outside', 5, 105, 'OTHER', 'DROP', 'QUEUETIMEOUT', '2026-08-14 09:00:00'),
+                ('next-day', 4, 102, 'CAMP_B', 'DROP', 'QUEUETIMEOUT', '2026-08-15 00:00:00');
+            INSERT INTO vicidial_log_archive VALUES
+                ('one', 1, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 09:00:00'),
+                ('archived-drop', 4, 102, 'CAMP_B', 'DROP', 'QUEUETIMEOUT', '2026-08-14 09:30:00');
+            INSERT INTO vicidial_agent_log VALUES
+                ('one', 1, 'CAMP_A', 'agent', 10, 3), ('two', 1, 'CAMP_A', 'agent', 12, 4),
+                ('old', 2, 'CAMP_A', 'agent', 9, 5), ('no-answer', 2, 'CAMP_A', 'agent', 13, 0);
+            INSERT INTO vicidial_agent_log_archive VALUES ('one', 1, 'CAMP_A', 'agent', 10, 3);
+            SQL);
+
+        return $db;
+    }
+}

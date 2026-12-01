@@ -1,0 +1,105 @@
+        get canDownloadReport() {
+            return this.mode !== 'live' && this.reportIsCurrent && this.exportSnapshot !== null
+                && !this.loading && !this.downloadingReport && this.dashboard.availability.status !== 'stale';
+        },
+
+        reportCount(value) {
+            return value == null ? 'Unavailable' : this.formatNumber(value);
+        },
+
+        outcomeRate(value, denominator) {
+            return denominator === 0 ? '—' : (value == null ? 'Unavailable' : this.formatPercent(value, 2));
+        },
+
+        async downloadReport(format) {
+            if (!this.canDownloadReport) return;
+            this.downloadingReport = true;
+            try {
+                const snapshot = this.exportSnapshot;
+                const blob = format === 'pdf'
+                    ? (await window.axios.post(@json(route('reports.download', [], false)), snapshot, { responseType: 'blob' })).data
+                    : await this.reportInfographic(JSON.parse(snapshot.snapshot));
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'vicidial-report.' + format;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch {
+                Alpine.store('toast').error('The report download failed. Refresh and try again.');
+            } finally {
+                this.downloadingReport = false;
+            }
+        },
+
+        reportInfographic(report) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 896;
+            const context = canvas.getContext('2d');
+            const outcomes = report.leads;
+            const inventory = outcomes.inventory;
+            const text = (value, x, y, font, color, width = 1096) => {
+                context.font = font;
+                context.fillStyle = color;
+                context.fillText(value, x, y, width);
+            };
+            const rect = (x, y, width, height, color) => {
+                context.fillStyle = color;
+                context.fillRect(x, y, width, height);
+            };
+            const ink = '#152638';
+            const muted = '#42566c';
+            const touchedColor = '#16766a';
+            const untouchedColor = '#4a62ad';
+            rect(0, 0, 1200, 896, '#f0f4f8');
+            rect(0, 0, 1200, 222, '#153049');
+            text('VICIdial Reports', 52, 69, 'bold 47px system-ui', '#ffffff');
+            text(report.campaign + ' · ' + report.mapped_campaigns.replaceAll('|', ', '), 52, 113, '25px system-ui', '#ffffff');
+            text('Call period ' + report.start + ' to ' + report.end + ' · ' + report.timezone, 52, 150, '22px system-ui', '#d8e4ef');
+            text('Dispositions: ' + this.dispositionScopeLabel(report.disposition_scope)
+                + (report.ingroups ? ' · In-groups: ' + report.ingroups : '')
+                + (report.provisional ? ' · Provisional period' : ''), 52, 185, '19px system-ui', '#d8e4ef');
+
+            const metrics = [
+                ['Touched Leads', this.reportCount(inventory?.touched)],
+                ['Untouched Leads', this.reportCount(inventory?.untouched)],
+                ['Active Leads', this.reportCount(inventory?.active)],
+                ['Contact Rate', this.outcomeRate(outcomes.contact_rate, inventory?.touched)],
+                ['Abandoned Rate', this.outcomeRate(outcomes.abandoned_rate, outcomes.human_answered_calls)],
+                ['Sales Dispositions', this.reportCount(outcomes.sales_calls)],
+            ];
+            metrics.forEach(([label, value], index) => {
+                const x = 52 + (index % 3) * 371;
+                const y = 252 + Math.floor(index / 3) * 146;
+                rect(x, y, 354, 128, '#ffffff');
+                text(label, x + 20, y + 40, '22px system-ui', muted, 314);
+                text(value, x + 20, y + 93, 'bold 39px system-ui', ink, 314);
+            });
+
+            text('Lead coverage since each list’s last reset', 52, 582, 'bold 27px system-ui', ink);
+            const total = (inventory?.touched ?? 0) + (inventory?.untouched ?? 0);
+            if (total > 0) {
+                const touchedWidth = 1096 * inventory.touched / total;
+                rect(52, 604, touchedWidth, 38, touchedColor);
+                rect(52 + touchedWidth, 604, 1096 - touchedWidth, 38, untouchedColor);
+                text('Touched  ' + this.formatNumber(inventory.touched), 52, 678, 'bold 22px system-ui', touchedColor);
+                text('Untouched  ' + this.formatNumber(inventory.untouched), 600, 678, 'bold 22px system-ui', untouchedColor);
+            } else {
+                text(inventory ? 'No leads in the selected lists' : 'Lead inventory unavailable', 52, 634, '23px system-ui', muted);
+            }
+            text('Contact rate uses unique agent-connected leads. Abandoned rate uses human-answered outbound calls.',
+                52, 739, '19px system-ui', muted);
+            text(inventory ? 'Inventory as of ' + inventory.as_of : 'Source: VICIdial', 52, 778, '18px system-ui', muted);
+            text(report.observed_at ? 'Call report fetched ' + report.observed_at : 'Call report fetch time unavailable',
+                52, 812, '18px system-ui', muted);
+            if (report.reconciliation !== 'approved') {
+                text('Native VICIdial reconciliation pending', 52, 850, 'bold 18px system-ui', muted);
+            }
+
+            return new Promise((resolve, reject) => {
+                canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('JPEG encoding failed')), 'image/jpeg', 0.92);
+            });
+        },

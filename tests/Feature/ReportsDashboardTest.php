@@ -76,13 +76,43 @@ class ReportsDashboardTest extends TestCase
         $response->assertSee('Answer Rate');
         $response->assertSee('Total Call Attempts');
         $response->assertSee('Calls Matching Disposition Filter');
-        $response->assertSee('Contact and Abandoned Rates');
+        $response->assertSee('Contact Rate');
+        $response->assertSee('Abandoned Rate');
+        $response->assertSee('Sales Dispositions');
+        $response->assertSee('VICIdial Lead Lists');
+        $response->assertSee('Download PDF');
+        $response->assertSee('Download JPG');
         $response->assertSee('Calls per Agent');
         $response->assertSee('Average Talk Time');
         $response->assertSee('Agents With Activity');
         $response->assertSee("filters.query_date + ' to ' + filters.end_date", false);
         $response->assertSee("dashboard.agents.rows.length === 1 ? ' agent' : ' agents'", false);
         $response->assertSee("dashboard.status.rows.length === 1 ? ' row' : ' rows'", false);
+    }
+
+    public function test_report_pdf_uses_the_signed_snapshot_and_rejects_tampering(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $response = $this->actingAs($user)->getJson(route('api.reports.dashboard', ['include_lead_report' => 1]))
+            ->assertOk()
+            ->assertJsonPath('data.lead_report.inventory', null);
+        $export = $response->json('data.export');
+
+        $download = $this->postJson(route('reports.download'), $export)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename="vicidial-report.pdf"');
+        $this->assertStringStartsWith('%PDF-', $download->getContent());
+
+        $this->postJson(route('reports.download'), [
+            ...$export,
+            'snapshot' => '{"sales_calls":9000}',
+        ])->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->postJson(route('reports.download'), $export)->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_AGENT]))
+            ->getJson(route('api.reports.dashboard', ['include_lead_report' => 1]))->assertForbidden();
     }
 
     public function test_reports_page_uses_one_cohesive_visual_system_for_controls_metrics_and_sections(): void

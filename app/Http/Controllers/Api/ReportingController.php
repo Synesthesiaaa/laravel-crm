@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Telephony\CrmCampaignVicidialScopeResolver;
 use App\Services\Telephony\HistoricalTelephonyReportService;
 use App\Services\Telephony\RealtimeTelephonyReportService;
+use App\Services\Telephony\ReportDownloadService;
 use App\Services\Telephony\ReportingService;
 use App\Services\Telephony\TelephonyCampaignResolver;
+use App\Services\Telephony\VicidialLeadReportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -51,13 +54,25 @@ class ReportingController extends Controller
             'timezone' => ['nullable', 'timezone'],
             'disposition_scope' => ['nullable', 'in:all,exclude_system,system_only'],
             'comparison' => ['nullable', 'in:none,previous_period,previous_day,previous_week,previous_month'],
+            'include_lead_report' => ['sometimes', 'boolean'],
         ]);
+        $includeLeadReport = $request->boolean('include_lead_report');
+        abort_if($includeLeadReport && ! $request->user()?->isTeamLeader(), 403);
+        $campaign = $this->campaign($request);
         $data = $service->dashboard(
             $request->user(),
-            $this->campaign($request),
+            $campaign,
             $validated,
             $today,
         );
+        if ($includeLeadReport) {
+            $scope = app(CrmCampaignVicidialScopeResolver::class)->resolve($campaign);
+            $data['lead_report'] = app(VicidialLeadReportService::class)->report($scope, $data);
+            foreach (['contact_rate', 'abandoned_rate', 'abandoned_calls', 'sales_calls'] as $metric) {
+                $data['summary'][$metric] = $data['lead_report'][$metric];
+            }
+            $data['export'] = app(ReportDownloadService::class)->snapshot($data, $request->user());
+        }
         if ($today) {
             $summary = $data['summary'];
             $scope = $data['report_scope'];
