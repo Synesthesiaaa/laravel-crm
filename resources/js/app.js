@@ -30,6 +30,7 @@ function reportClientWarning(error, context) {
 
 // Make ApexCharts available for dynamic import in views
 window.ApexChartsLoader = () => import('apexcharts').then(m => m.default);
+window.crmReportPdf = (report) => import('./reports/pdf').then(({ reportPdf }) => reportPdf(report));
 
 const crmChartGroups = new Map();
 

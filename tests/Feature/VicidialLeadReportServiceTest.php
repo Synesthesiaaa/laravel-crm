@@ -5,22 +5,28 @@ namespace Tests\Feature;
 use App\Models\Campaign;
 use App\Models\CampaignVicidialMapping;
 use App\Models\VicidialServer;
+use App\Services\Telephony\ReportDispositionSettingsService;
 use App\Services\Telephony\VicidialCampaignScope;
 use App\Services\Telephony\VicidialHistoricalCallProvider;
 use App\Services\Telephony\VicidialLeadReportService;
 use Illuminate\Database\Connection;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use PDOException;
 use Tests\TestCase;
 
 class VicidialLeadReportServiceTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_it_counts_the_scoped_list_inventory_and_call_outcomes(): void
     {
         $this->travelTo(Carbon::parse('2026-08-15 10:00:00', 'Asia/Manila'));
         $db = $this->source();
         $service = $this->service($db);
         $scope = $this->scope();
+        app(ReportDispositionSettingsService::class)->update(false, '', [$scope->campaign->id => 'CUSTOM']);
         $report = $service->report($scope, $this->report());
 
         $this->assertSame(5, $report['inventory']['total']);
@@ -44,8 +50,31 @@ class VicidialLeadReportServiceTest extends TestCase
         $db->table('vicidial_admin_log')->where('record_id', '101')->delete();
         $missingReset = $service->report($scope, $this->report());
         $this->assertNull($missingReset['contact_rate']);
+        $this->assertSame('incomplete_agent_history', $missingReset['source_issue']);
         $this->assertSame(40.0, $missingReset['abandoned_rate']);
         $this->assertSame(3, $missingReset['inventory']['touched']);
+    }
+
+    public function test_sales_can_use_confirmed_codes_when_the_mapped_database_is_unreachable(): void
+    {
+        $scope = $this->scope();
+        $settings = app(ReportDispositionSettingsService::class);
+        $settings->update(false, '', [$scope->campaign->id => 'custom']);
+        $provider = new class extends VicidialHistoricalCallProvider
+        {
+            public function withConnection(VicidialServer $server, callable $read): mixed
+            {
+                throw new PDOException('Database connection refused', 2002);
+            }
+        };
+
+        $report = (new VicidialLeadReportService($provider, $settings))->report($scope, $this->report());
+
+        $this->assertSame('database_connection_failed', $report['source_issue']);
+        $this->assertSame(8, $report['sales_calls']);
+        $this->assertNull($report['inventory']);
+        $this->assertNull($report['contact_rate']);
+        $this->assertNull($report['abandoned_rate']);
     }
 
     private function service(Connection $db): VicidialLeadReportService
@@ -62,14 +91,14 @@ class VicidialLeadReportServiceTest extends TestCase
             protected function disconnect(Connection $connection): void {}
         };
 
-        return new VicidialLeadReportService($provider);
+        return new VicidialLeadReportService($provider, app(ReportDispositionSettingsService::class));
     }
 
     private function scope(): VicidialCampaignScope
     {
         return new VicidialCampaignScope(
-            new Campaign(['code' => 'crm']),
-            new VicidialServer(['db_host' => 'fixture']),
+            Campaign::factory()->create(['code' => 'crm']),
+            new VicidialServer(['db_host' => 'fixture', 'db_username' => 'fixture']),
             collect(['CAMP_A', 'CAMP_B'])->map(fn ($campaign) => new CampaignVicidialMapping([
                 'vicidial_campaign_code' => $campaign,
                 'is_enabled' => true,

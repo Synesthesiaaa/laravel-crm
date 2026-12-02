@@ -15,7 +15,9 @@
             </div>
         </template>
     </dl>
-    <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="!leadReport.inventory">Lead inventory unavailable.</p>
+    <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="leadReport.source_issue"
+       x-text="leadReportSourceMessage"></p>
+    <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="!leadReport.inventory && !leadReport.source_issue">Lead inventory unavailable.</p>
     <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="leadReport.inventory?.lists.length === 0">No VICIdial lists match the selected campaigns.</p>
 
     <div class="mt-4 space-y-2">

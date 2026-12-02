@@ -8,7 +8,7 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "test:js": "node --test tests/JavaScript/agent-capture-webform.test.js tests/JavaScript/form-visibility.test.js tests/JavaScript/preferences-storage.test.js tests/JavaScript/echo-config.test.js tests/JavaScript/user-import-panel.test.js tests/JavaScript/email-template-content.test.js"
+        "test:js": "node --test tests/JavaScript/agent-capture-webform.test.js tests/JavaScript/form-visibility.test.js tests/JavaScript/preferences-storage.test.js tests/JavaScript/echo-config.test.js tests/JavaScript/user-import-panel.test.js tests/JavaScript/email-template-content.test.js tests/JavaScript/reports-pdf.test.js"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
@@ -30,6 +30,7 @@
         "clsx": "^2.1.1",
         "grapesjs": "^0.23.9",
         "grapesjs-preset-newsletter": "^1.0.2",
+        "jspdf": "4.2.1",
         "lucide-react": "^1.38.0",
         "shadcn": "^4.19.1",
         "sip.js": "^0.21.2",

@@ -14,13 +14,17 @@ class VicidialLeadReportService
 {
     private const TOUCHED = "COALESCE(leads.called_since_last_reset, '') <> 'N'";
 
-    public function __construct(private VicidialHistoricalCallProvider $provider) {}
+    public function __construct(
+        private VicidialHistoricalCallProvider $provider,
+        private ReportDispositionSettingsService $dispositionSettings,
+    ) {}
 
     public function report(VicidialCampaignScope $scope, array $report): array
     {
         $filters = $report['filters'];
         $campaigns = $scope->narrowCampaignCodes($filters['campaigns'] ?? null);
         $result = [
+            'source_issue' => null,
             'inventory' => null,
             'connected_leads' => null,
             'contact_rate' => null,
@@ -31,8 +35,17 @@ class VicidialLeadReportService
             'sales_dispositions' => [],
         ];
 
-        if ($scope->server === null || $campaigns === [] || blank($scope->server->db_host)) {
-            return $result;
+        if ($scope->server === null || $campaigns === []) {
+            return [...$result, 'source_issue' => 'no_mapped_server'];
+        }
+
+        $codes = $this->dispositionSettings->salesDispositionCodes($scope->campaign->id);
+        if ($codes !== []) {
+            $result = array_replace($result, $this->sales($report, fn ($campaign, $code) => in_array($code, $codes, true)));
+        }
+
+        if (blank($scope->server->db_host) || blank($scope->server->db_username)) {
+            return [...$result, 'source_issue' => 'database_not_configured'];
         }
 
         // VICIdial stores call dates as local wall-clock times.
@@ -41,29 +54,38 @@ class VicidialLeadReportService
         $start = Carbon::parse($report['report_scope']['start'], $timezone)->toDateTimeString();
         $end = Carbon::parse($report['report_scope']['end_exclusive'], $timezone)->min($asOf)->toDateTimeString();
 
-        return $this->read('connection', fn () => $this->provider->withConnection(
-            $scope->server,
-            function (Connection $db) use ($campaigns, $report, $filters, $asOf, $start, $end, $result): array {
-                $inventory = $this->read('inventory', fn () => $this->inventory($db, $campaigns));
-                if ($inventory !== null) {
-                    $result['inventory'] = [...$inventory, 'as_of' => $asOf->toIso8601String()];
-                    $connected = $this->read('agent_connections', fn () => $this->connectedLeads($db, $inventory, $asOf->toDateTimeString()));
-                    $result['connected_leads'] = $connected;
-                    $result['contact_rate'] = $this->rate($connected, $inventory['touched']);
+        $issue = null;
+        $serverId = $scope->server->getKey();
+        $readReport = function (Connection $db) use ($campaigns, $report, $filters, $asOf, $start, $end, $result, $serverId, &$issue): array {
+            $db->getPdo();
+            $inventory = $this->read($serverId, 'inventory', fn () => $this->inventory($db, $campaigns), $issue);
+            if ($inventory !== null) {
+                $result['inventory'] = [...$inventory, 'as_of' => $asOf->toIso8601String()];
+                $connected = $this->read($serverId, 'agent_connections', fn () => $this->connectedLeads($db, $inventory, $asOf->toDateTimeString()), $issue);
+                $result['connected_leads'] = $connected;
+                $result['contact_rate'] = $this->rate($connected, $inventory['touched']);
+                if ($connected === null) {
+                    $issue ??= 'incomplete_agent_history';
                 }
+            }
 
-                $statuses = $this->read('status_definitions', fn () => $this->statuses($db, $campaigns));
-                if ($statuses !== null) {
-                    if (blank($filters['ingroups'] ?? null)) {
-                        $outcomes = $this->read('outbound_outcomes', fn () => $this->outboundOutcomes($db, $campaigns, $statuses, $start, $end));
-                        $result = array_replace($result, $outcomes ?? []);
-                    }
-                    $result = array_replace($result, $this->sales($report, $statuses));
+            $statuses = $this->read($serverId, 'status_definitions', fn () => $this->statuses($db, $campaigns), $issue);
+            if ($statuses !== null) {
+                if (blank($filters['ingroups'] ?? null)) {
+                    $outcomes = $this->read($serverId, 'outbound_outcomes', fn () => $this->outboundOutcomes($db, $campaigns, $statuses, $start, $end), $issue);
+                    $result = array_replace($result, $outcomes ?? []);
                 }
+                $result = array_replace($result, $this->sales(
+                    $report,
+                    fn ($campaign, $code) => ($this->status($statuses, $campaign, $code)->sale ?? 'N') === 'Y',
+                ));
+            }
 
-                return $result;
-            },
-        )) ?? $result;
+            return $result;
+        };
+        $reportResult = $this->read($serverId, 'connection', fn () => $this->provider->withConnection($scope->server, $readReport), $issue) ?? $result;
+
+        return [...$reportResult, 'source_issue' => $issue];
     }
 
     private function inventory(Connection $db, array $campaigns): array
@@ -232,7 +254,7 @@ class VicidialLeadReportService
         return $statuses['campaign'][$this->key($campaign).':'.$code] ?? $statuses['global'][$code] ?? null;
     }
 
-    private function sales(array $report, array $statuses): array
+    private function sales(array $report, callable $isSale): array
     {
         if ($report['disposition_summary']['total_calls'] === null) {
             return [];
@@ -242,7 +264,7 @@ class VicidialLeadReportService
         foreach ($report['disposition_rows'] as $row) {
             foreach ($row['metrics'] as $metric) {
                 $code = $this->key($metric['label']);
-                if (($this->status($statuses, $row['campaign'], $code)->sale ?? 'N') === 'Y') {
+                if ($isSale($row['campaign'], $code)) {
                     $sales[$code] = ($sales[$code] ?? 0) + $metric['value'];
                 }
             }
@@ -265,12 +287,24 @@ class VicidialLeadReportService
         return $count !== null && $total > 0 ? round(100 * $count / $total, 2) : null;
     }
 
-    private function read(string $section, callable $operation): mixed
+    private function read(?int $serverId, string $section, callable $operation, ?string &$issue): mixed
     {
         try {
             return $operation();
         } catch (QueryException|PDOException $exception) {
-            Log::warning('VICIdial report source unavailable.', ['section' => $section, 'code' => $exception->getCode()]);
+            $driverCode = (int) ($exception->errorInfo[1] ?? $exception->getCode());
+            $issue ??= match ($driverCode) {
+                1044, 1045, 1130, 1142, 1143, 1227 => 'database_access_denied',
+                1049, 1054, 1146 => 'database_schema_unavailable',
+                2002, 2003, 2005, 2006, 2013, 2026, 3159 => 'database_connection_failed',
+                default => 'database_read_failed',
+            };
+            Log::warning('VICIdial report source unavailable.', [
+                'server_id' => $serverId,
+                'section' => $section,
+                'sqlstate' => $exception->errorInfo[0] ?? $exception->getCode(),
+                'driver_code' => $driverCode,
+            ]);
 
             return null;
         }

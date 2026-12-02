@@ -15,6 +15,7 @@ use App\Services\Telephony\ReportDispositionSettingsService;
 use App\Services\TelephonyFeatureService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -46,6 +47,7 @@ class ConfigurationController extends Controller
             ],
             'disposition' => [
                 'reportDispositionSettings' => $this->reportDispositionSettingsService->resolve(),
+                'reportDispositionCampaigns' => Campaign::query()->active()->ordered()->get(['id', 'code', 'name']),
             ],
             'telephony' => [
                 'telephonyFeatures' => $this->telephonyFeatureService->getAll(),
@@ -131,9 +133,12 @@ class ConfigurationController extends Controller
 
     public function updateReportDispositions(Request $request): RedirectResponse
     {
+        $campaignIds = Campaign::query()->active()->pluck('id')->all();
         $validated = $request->validate([
             'hide_system_dispositions' => ['nullable', 'boolean'],
             'system_disposition_codes' => ['nullable', 'string', 'max:1000'],
+            'sales_disposition_codes' => ['sometimes', Rule::array($campaignIds), 'max:'.count($campaignIds)],
+            'sales_disposition_codes.*' => ['nullable', 'string', 'max:1000'],
         ]);
         $hideSystemDispositions = $request->boolean('hide_system_dispositions');
         $codes = (string) ($validated['system_disposition_codes'] ?? '');
@@ -144,7 +149,7 @@ class ConfigurationController extends Controller
             ]);
         }
 
-        $this->reportDispositionSettingsService->update($hideSystemDispositions, $codes);
+        $this->reportDispositionSettingsService->update($hideSystemDispositions, $codes, $validated['sales_disposition_codes'] ?? []);
 
         return redirect()
             ->route('admin.configuration', ['tab' => 'disposition'])

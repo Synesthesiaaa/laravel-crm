@@ -501,9 +501,10 @@ class VicidialHistoricalCallProvider
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            'options' => [
-                \PDO::ATTR_TIMEOUT => max(1, (int) config('vicidial.connect_timeout', 5)),
-            ],
+            'options' => array_replace(
+                config('database.connections.vicidial.options', []),
+                [\PDO::ATTR_TIMEOUT => max(1, (int) config('vicidial.connect_timeout', 5))],
+            ),
         ]);
     }
 

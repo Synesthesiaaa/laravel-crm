@@ -3,6 +3,19 @@
                 && !this.loading && !this.downloadingReport && this.dashboard.availability.status !== 'stale';
         },
 
+        get leadReportSourceMessage() {
+            const messages = {
+                no_mapped_server: 'No VICIdial server and campaign mapping is available for this selection.',
+                database_not_configured: 'The mapped VICIdial server is missing database connection settings.',
+                database_access_denied: 'The VICIdial database rejected the reporting credentials or a required read.',
+                database_schema_unavailable: 'The VICIdial database is missing a table or column needed for this report.',
+                database_connection_failed: 'The CRM could not connect to the mapped VICIdial database. Check the private network route and database connection settings.',
+                database_read_failed: 'The VICIdial database could not supply all report data. Check the CRM log for the failed read.',
+                incomplete_agent_history: 'Contact Rate requires matching list reset, outbound call, and agent records.',
+            };
+            return messages[this.leadReport.source_issue] || 'The VICIdial report source is unavailable.';
+        },
+
         reportCount(value) {
             return value == null ? 'Unavailable' : this.formatNumber(value);
         },
@@ -15,10 +28,10 @@
             if (!this.canDownloadReport) return;
             this.downloadingReport = true;
             try {
-                const snapshot = this.exportSnapshot;
+                const report = JSON.parse(this.exportSnapshot.snapshot);
                 const blob = format === 'pdf'
-                    ? (await window.axios.post(@json(route('reports.download', [], false)), snapshot, { responseType: 'blob' })).data
-                    : await this.reportInfographic(JSON.parse(snapshot.snapshot));
+                    ? await window.crmReportPdf(report)
+                    : await this.reportInfographic(report);
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement('a');
                 link.href = url;

@@ -75,6 +75,36 @@ class ReportDispositionConfigurationTest extends TestCase
         ]);
     }
 
+    public function test_super_admin_can_save_and_clear_sales_codes_by_campaign(): void
+    {
+        $mbsales = Campaign::query()->where('code', 'mbsales')->firstOrFail();
+        $pjli = Campaign::factory()->create(['code' => 'pjli', 'name' => 'PJLI']);
+        $settings = app(ReportDispositionSettingsService::class);
+        $page = route('admin.configuration', ['tab' => 'disposition']);
+        $action = route('admin.configuration.report-dispositions.update');
+
+        $this->actingAs($this->superAdmin)->withSession($this->campaignSession())
+            ->get($page)->assertOk()->assertSee('Sales disposition codes')
+            ->assertSee('name="sales_disposition_codes['.$pjli->id.']"', false);
+
+        $this->post($action, ['sales_disposition_codes' => [
+            $mbsales->id => 'sale, SSALE; sale',
+            $pjli->id => "won\nrenewed",
+        ]])->assertRedirect($page);
+
+        $this->assertSame(['SALE', 'SSALE'], $settings->salesDispositionCodes($mbsales->id));
+        $this->assertSame(['WON', 'RENEWED'], $settings->salesDispositionCodes($pjli->id));
+        $this->get($page)->assertOk()->assertSee('WON, RENEWED');
+
+        $this->post($action, ['sales_disposition_codes' => [$pjli->id => '']])->assertRedirect($page);
+
+        $this->assertSame([], $settings->salesDispositionCodes($pjli->id));
+        $this->assertSame(['SALE', 'SSALE'], $settings->salesDispositionCodes($mbsales->id));
+
+        $this->from($page)->post($action, ['sales_disposition_codes' => [99999 => 'SALE']])
+            ->assertRedirect($page)->assertSessionHasErrors('sales_disposition_codes');
+    }
+
     public function test_non_super_admin_cannot_change_report_disposition_settings(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -84,6 +114,7 @@ class ReportDispositionConfigurationTest extends TestCase
             ->post(route('admin.configuration.report-dispositions.update'), [
                 'hide_system_dispositions' => '1',
                 'system_disposition_codes' => 'NA,AB',
+                'sales_disposition_codes' => [Campaign::query()->where('code', 'mbsales')->value('id') => 'SALE'],
             ])
             ->assertForbidden();
 

@@ -48,6 +48,38 @@
                         </div>
                     </section>
 
+                    <section class="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-5 space-y-5">
+                        <div>
+                            <h3 class="text-sm font-semibold text-[var(--color-on-surface)]">Sales disposition codes</h3>
+                            <p id="sales-disposition-codes-help" class="mt-1 text-xs leading-5 text-[var(--color-on-surface-muted)]">
+                                Enter the confirmed VICIdial sales statuses for each CRM campaign, separated by commas, spaces, or semicolons. Reports use these codes when sales flags are unavailable from VICIdial. Clear a field to remove its configured codes.
+                            </p>
+                            @error('sales_disposition_codes')
+                                <p role="alert" class="form-error">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        @forelse($reportDispositionCampaigns as $campaign)
+                            @php($field = 'sales_disposition_codes.'.$campaign->id)
+                            <div class="form-field">
+                                <label class="form-label" for="sales-disposition-codes-{{ $campaign->id }}">{{ $campaign->name }} ({{ $campaign->code }})</label>
+                                <input id="sales-disposition-codes-{{ $campaign->id }}"
+                                       name="sales_disposition_codes[{{ $campaign->id }}]"
+                                       type="text"
+                                       maxlength="1000"
+                                       value="{{ old($field, implode(', ', $reportDispositionSettings['sales_disposition_codes'][$campaign->id] ?? [])) }}"
+                                       placeholder="SALE, SSALE"
+                                       aria-describedby="sales-disposition-codes-help{{ $errors->has($field) ? ' sales-disposition-codes-error-'.$campaign->id : '' }}"
+                                       class="form-input w-full">
+                                @error($field)
+                                    <p id="sales-disposition-codes-error-{{ $campaign->id }}" role="alert" class="form-error">{{ $message }}</p>
+                                @enderror
+                            </div>
+                        @empty
+                            <p class="form-help">No active CRM campaigns are available.</p>
+                        @endforelse
+                    </section>
+
                     <div>
                         <button type="submit" class="btn-primary">Save Report Disposition Settings</button>
                     </div>
