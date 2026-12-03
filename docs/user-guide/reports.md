@@ -19,19 +19,22 @@ Historical and Today use the same VICIdial sources. Today selects the current ca
 | Total Call Attempts | The VICIdial call-status count for the selected campaigns and dates, including all dispositions. |
 | Answered Attempts and Answer Rate | The answered count from the same VICIdial response. The rate divides that count by total attempts and rounds to two decimals. Confirmed zero totals produce a zero rate. |
 | Calls Matching Disposition Filter | The sum of the disposition counts included by the active filter. |
-| Total Leads | Current loaded lead records in every enabled or disabled list mapped to the selected CRM campaign through VICIdial. |
-| Touched Leads | Current leads dialed at least once. Failed attempts count, repeated attempts count once per lead, and list resets leave this classification intact. |
-| Untouched Leads | Current leads with no lifetime dial attempt in verified complete history. |
+| Total Leads | Current lead records inside active VICIdial lists across the selected CRM campaign's mappings. |
+| Touched Leads | Active-list leads whose current status is in the campaign's Touched group. |
+| Untouched Leads | Active-list leads whose current status is in the campaign's Untouched group. New configurations start with NEW in this group. |
+| Unclassified Leads | Active-list leads whose current status is outside both groups. |
 | Active Lists | Number of enabled VICIdial lists, including empty enabled lists. |
 | Contact Rate | Answered calls divided by all calls in Status Breakdown. |
-| Abandoned Rate | Calls with a verified Agent Not Available disposition divided by all calls in the selected period. |
+| Abandoned Rate | Calls with an Abandoned disposition configured for the CRM campaign divided by all calls in the selected period. Blank settings use the dialer's Agent Not Available mapping. |
 | Sales Dispositions | Calls matching the disposition filter with a VICIdial sales-tagged status. The disposition panel shows the counts by sales code. |
 | Calls per Agent | Total attempts divided by agents with activity, rounded to two decimals. Requires an available, equivalently scoped agent count. |
 | Average Talk Time | Total talk seconds divided by agent calls from the agent export, rounded to one decimal. |
 
 Disposition filters change the matching subtotal and disposition breakdowns. The full attempt count, answer count, hourly volume, Contact Rate, and Abandoned Rate use the full disposition population. The optional funnel uses configured disposition groups. Use the native VICIdial report for official figures while a campaign shows **Native VICIdial reconciliation pending**. [Reconciliation runbook](../operations/vicidial-report-reconciliation.md)
 
-In **Historical** and **Today**, the inventory is current as of the displayed timestamp. It covers all mapped campaigns even when a date range or VICIdial campaign filter narrows the call report. Open a lead list to see dispositions and the VICIdial attempt counter. Incomplete lifetime coverage makes the affected touch counts **Unavailable**. Select **Download PDF** for list details or **Download JPG** for an infographic of the current report. A dash indicates a rate with a zero denominator.
+In **Historical** and **Today**, inventory covers all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. Disabled lists are available in the list details. A list reset that changes lead statuses can change their groups. Select **Download PDF** for list details or **Download JPG** for an infographic of the current report. A dash indicates a rate with a zero denominator.
+
+Super Admins can set the campaign codes under **Admin → Configuration → Disposition → Lead and abandoned call dispositions**. Enter the VICIdial codes for each group and select **Save Report Disposition Settings**. Use each lead status in at most one lead group.
 
 Dashboard **Daily Comparison** has an **Overall / form** selector. Its chart and accessible data table compare the selected form against the equivalent previous-month days, with the existing volume/amount controls. Daily, weekly, and monthly activity charts show an Overall series and a named series for each form; use the legend to show or hide a series. Empty forms retain zero buckets. Activity counts all submissions; Daily Comparison follows configured sales qualification rules.
 

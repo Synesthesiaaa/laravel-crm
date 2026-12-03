@@ -3,6 +3,13 @@ import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { reportPdf } from '../../resources/js/reports/pdf.js';
 
+function pdfTextStreams(pdf) {
+    return Array.from(pdf.matchAll(/\/Length (\d+)\n\/Filter \/FlateDecode\n>>\nstream\n/g), match => {
+        const start = match.index + match[0].length;
+        return inflateSync(Buffer.from(pdf.slice(start, start + Number(match[1])), 'latin1')).toString();
+    }).join('\n');
+}
+
 test('creates a downloadable PDF without a server request, including when inventory is unavailable', async () => {
     const report = {
         metric_version: 2,
@@ -35,11 +42,20 @@ test('creates a downloadable PDF without a server request, including when invent
     assert.match(detailed, /\/Type \/Pages\s*\/Kids \[[^\]]*\]\s*\/Count [2-9]/);
     assert.ok(detailed.length > unavailable.size);
 
-    const streams = Array.from(detailed.matchAll(/\/Length (\d+)\n\/Filter \/FlateDecode\n>>\nstream\n/g), match => {
-        const start = match.index + match[0].length;
-        return inflateSync(Buffer.from(detailed.slice(start, start + Number(match[1])), 'latin1')).toString();
-    }).join('\n');
+    const streams = pdfTextStreams(detailed);
     assert.match(streams, /Active Lists: 2/);
     assert.match(streams, /Contact Rate: 12\.50%/);
     assert.match(streams, /Abandoned Rate: 5\.00%/);
+
+    report.metric_version = 3;
+    report.leads.inventory.unclassified = 0;
+    report.leads.inventory.lists = [{
+        id: 1, name: 'Active fixture list', campaign: 'CARDS', enabled: true,
+        total: 3, touched: 2, untouched: 1, unclassified: 0,
+        statuses: [{ code: 'NEW', total: 1, group: 'untouched', attempts: [{ count: 0, leads: 1 }] }],
+    }];
+    const classified = pdfTextStreams(Buffer.from(await reportPdf(report).arrayBuffer()).toString('latin1'));
+    assert.match(classified, /Unclassified Leads: 0/);
+    assert.match(classified, /4 abandoned dispositions \/ 80 total calls/);
+    assert.match(classified, /NEW . 1 total . untouched/);
 });

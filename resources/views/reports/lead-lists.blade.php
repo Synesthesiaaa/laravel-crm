@@ -2,13 +2,13 @@
     <div class="report-section-header">
         <div>
             <h3 id="lead-lists-title" class="report-section-title">VICIdial Lead Lists</h3>
-            <p class="text-xs text-[var(--color-on-surface-muted)]">Current inventory across all mapped campaigns. Touched leads have been dialed at least once.</p>
+            <p class="text-xs text-[var(--color-on-surface-muted)]">Summary counts cover active lists across all mapped campaigns. Lead groups use current dispositions.</p>
         </div>
         <p class="text-xs text-[var(--color-on-surface-muted)]" x-show="leadReport.inventory"
            x-text="leadReport.inventory ? 'Inventory as of ' + new Date(leadReport.inventory.as_of).toLocaleString(undefined, { timeZone: filters.timezone, timeZoneName: 'short' }) : ''"></p>
     </div>
-    <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <template x-for="[label, key] in [['Total Leads', 'total'], ['Touched Leads', 'touched'], ['Untouched Leads', 'untouched'], ['Active Lists', 'active_lists']]" :key="key">
+    <dl class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <template x-for="[label, key] in [['Total Leads', 'total'], ['Touched Leads', 'touched'], ['Untouched Leads', 'untouched'], ['Unclassified Leads', 'unclassified'], ['Active Lists', 'active_lists']]" :key="key">
             <div class="report-comparison-metric">
                 <dt class="report-metric-label" x-text="label"></dt>
                 <dd class="mt-1 text-lg font-semibold tabular-nums" x-text="reportCount(leadReport.inventory?.[key])"></dd>
@@ -27,7 +27,7 @@
                     <span class="font-semibold" x-text="list.id + ' · ' + (list.name || 'Unnamed List')"></span>
                     <span class="text-sm text-[var(--color-on-surface-muted)]" x-text="list.campaign + ' · ' + (list.enabled ? 'Enabled' : 'Disabled')"></span>
                     <span class="block text-sm text-[var(--color-on-surface-muted)]"
-                          x-text="reportCount(list.total) + ' total · ' + reportCount(list.touched) + ' touched · ' + reportCount(list.untouched) + ' untouched'"></span>
+                          x-text="reportCount(list.total) + ' total · ' + reportCount(list.touched) + ' touched · ' + reportCount(list.untouched) + ' untouched · ' + reportCount(list.unclassified) + ' unclassified'"></span>
                 </summary>
                 <p x-show="!list.statuses.length" class="mt-2 text-sm text-[var(--color-on-surface-muted)]">This list has no leads.</p>
                 <div x-show="list.statuses.length" class="mt-2 overflow-x-auto">
@@ -35,8 +35,8 @@
                         <thead>
                             <tr>
                                 <th scope="col" class="p-2">Disposition</th>
-                                <th scope="col" class="p-2 text-right">Touched</th>
-                                <th scope="col" class="p-2 text-right">Untouched</th>
+                                <th scope="col" class="p-2 text-right">Total</th>
+                                <th scope="col" class="p-2">Lead group</th>
                                 <th scope="col" class="p-2">VICIdial attempt counter × leads</th>
                             </tr>
                         </thead>
@@ -44,8 +44,8 @@
                             <template x-for="status in list.statuses" :key="status.code">
                                 <tr class="border-t border-[var(--color-border)]">
                                     <th scope="row" class="p-2 font-normal" x-text="status.code || 'Unspecified'"></th>
-                                <td class="p-2 text-right tabular-nums" x-text="reportCount(status.touched)"></td>
-                                <td class="p-2 text-right tabular-nums" x-text="reportCount(status.untouched)"></td>
+                                    <td class="p-2 text-right tabular-nums" x-text="reportCount(status.total)"></td>
+                                    <td class="p-2" x-text="humanizeLabel(status.group)"></td>
                                     <td class="p-2" x-text="status.attempts.map(bucket => (bucket.count === 100 ? '100+' : bucket.count) + ' × ' + formatNumber(bucket.leads)).join(', ')"></td>
                                 </tr>
                             </template>

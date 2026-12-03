@@ -1,3 +1,5 @@
+The report now classifies leads by current VICIdial status. Follow the current reconciliation runbook for active-list totals, configured status groups, and inventory query plans. Earlier lifetime-history tasks and results document the previous implementation.
+
 ## 1. Verify VICIdial source contracts
 
 - [ ] 1.1 Obtain a redacted native call-status export with two mapped campaigns and a known Agent Not Available count. Record the status code per campaign, the in-group row format, the report timezone, and which cases require a timestamped source. Confirm whether the unfiltered status breakdown is complete for the exact population in the call totals.

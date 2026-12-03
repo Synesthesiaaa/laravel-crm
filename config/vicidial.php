@@ -19,7 +19,6 @@ return [
     'agent_connect_timeout' => (int) env('VICI_AGENT_CONNECT_TIMEOUT', 2),
     'report_timezone' => env('VICI_REPORT_TIMEZONE', env('APP_TIMEZONE', 'UTC')),
     'report_agent_not_available_codes' => (array) json_decode((string) env('VICI_REPORT_AGENT_NOT_AVAILABLE_CODES', '{}'), true),
-    'report_lifetime_history_since' => (array) json_decode((string) env('VICI_REPORT_LIFETIME_HISTORY_SINCE', '{}'), true),
     'report_reconciled_campaigns' => array_values(array_filter(array_map(
         static fn (string $campaign): string => strtolower(trim($campaign)),
         explode(',', (string) env('VICI_RECONCILED_REPORT_CAMPAIGNS', '')),

@@ -99,14 +99,18 @@ class ReportsDashboardTest extends TestCase
             ->assertJsonPath('data.lead_report.inventory', null);
         $export = $response->json('data.export');
         $snapshot = json_decode($export['snapshot'], true, flags: JSON_THROW_ON_ERROR);
-        $this->assertSame(2, $snapshot['metric_version']);
-        $this->assertStringContainsString('Active Lists', view('reports.download', ['report' => $snapshot])->render());
+        $this->assertSame(3, $snapshot['metric_version']);
+        $reportHtml = view('reports.download', ['report' => $snapshot])->render();
+        $this->assertStringContainsString('Active Lists', $reportHtml);
+        $this->assertStringContainsString('abandoned dispositions', $reportHtml);
 
         $download = $this->postJson(route('reports.download'), $export)->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
             ->assertHeader('Content-Disposition', 'attachment; filename="vicidial-report.pdf"');
         $this->assertStringStartsWith('%PDF-', $download->getContent());
 
+        $snapshot['metric_version'] = 2;
+        $this->assertStringContainsString('Agent Not Available', view('reports.download', ['report' => $snapshot])->render());
         unset($snapshot['metric_version']);
         $snapshot['leads'] += ['connected_leads' => null, 'human_answered_calls' => null];
         $legacySnapshot = json_encode($snapshot, JSON_THROW_ON_ERROR);
@@ -348,6 +352,18 @@ class ReportsDashboardTest extends TestCase
             $this->getJson(route('api.reports.dashboard', $filters))->assertOk()
                 ->assertJsonPath('data.summary.contact_rate', 20)
                 ->assertJsonPath('data.summary.abandoned_rate', null);
+        }
+
+        app(ReportDispositionSettingsService::class)->update(false, 'ANA,CUSTOM,NA', [], [$campaign->id => [
+            'touched' => 'NA', 'untouched' => 'NEW', 'abandoned' => 'NA, CUSTOM',
+        ]]);
+        $status = "CAMP_A|80|20|08-80|ANA-4,NA-56,SALE-20\nCAMP_B|20|20|08-20|CUSTOM-1,SALE-19";
+        foreach (['api.reports.dashboard', 'api.reports.today'] as $endpoint) {
+            $this->getJson(route($endpoint, $filters))->assertOk()
+                ->assertJsonPath('data.summary.total_calls', 100)
+                ->assertJsonPath('data.summary.abandoned_calls', 57)
+                ->assertJsonPath('data.summary.abandoned_rate', 57)
+                ->assertJsonMissingPath('data.status_totals.NA');
         }
 
         $status = 'CAMP_A|0|0|08-0|';

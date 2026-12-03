@@ -139,6 +139,9 @@ class ConfigurationController extends Controller
             'system_disposition_codes' => ['nullable', 'string', 'max:1000'],
             'sales_disposition_codes' => ['sometimes', Rule::array($campaignIds), 'max:'.count($campaignIds)],
             'sales_disposition_codes.*' => ['nullable', 'string', 'max:1000'],
+            'outcome_disposition_codes' => ['sometimes', Rule::array($campaignIds), 'max:'.count($campaignIds)],
+            'outcome_disposition_codes.*' => ['array:touched,untouched,abandoned', 'required_array_keys:touched,untouched,abandoned'],
+            'outcome_disposition_codes.*.*' => ['nullable', 'string', 'max:1000'],
         ]);
         $hideSystemDispositions = $request->boolean('hide_system_dispositions');
         $codes = (string) ($validated['system_disposition_codes'] ?? '');
@@ -149,7 +152,19 @@ class ConfigurationController extends Controller
             ]);
         }
 
-        $this->reportDispositionSettingsService->update($hideSystemDispositions, $codes, $validated['sales_disposition_codes'] ?? []);
+        $outcomeCodes = $validated['outcome_disposition_codes'] ?? [];
+        foreach ($outcomeCodes as $campaignId => $groups) {
+            $touched = $this->reportDispositionSettingsService->normalizeCodes((string) $groups['touched']);
+            $untouched = $this->reportDispositionSettingsService->normalizeCodes((string) $groups['untouched']);
+            $overlap = array_intersect($touched, $untouched);
+            if ($overlap !== []) {
+                throw ValidationException::withMessages([
+                    "outcome_disposition_codes.$campaignId.untouched" => 'Assign each lead status to one group. Codes in both groups: '.implode(', ', $overlap).'.',
+                ]);
+            }
+        }
+
+        $this->reportDispositionSettingsService->update($hideSystemDispositions, $codes, $validated['sales_disposition_codes'] ?? [], $outcomeCodes);
 
         return redirect()
             ->route('admin.configuration', ['tab' => 'disposition'])

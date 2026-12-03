@@ -2,7 +2,7 @@
                 <div>
                     <h2 class="text-lg font-semibold text-[var(--color-on-surface)]">Report Disposition Settings</h2>
                     <p class="mt-1 max-w-2xl text-sm text-[var(--color-on-surface-muted)]">
-                        Choose the initial disposition filter for supervisors and administrators.
+                        Set the default report filter and choose which VICIdial codes count toward campaign metrics.
                     </p>
                 </div>
 
@@ -75,6 +75,50 @@
                                     <p id="sales-disposition-codes-error-{{ $campaign->id }}" role="alert" class="form-error">{{ $message }}</p>
                                 @enderror
                             </div>
+                        @empty
+                            <p class="form-help">No active CRM campaigns are available.</p>
+                        @endforelse
+                    </section>
+
+                    <section class="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-5 space-y-5" aria-labelledby="report-outcome-codes">
+                        <div>
+                            <h3 id="report-outcome-codes" class="text-sm font-semibold text-[var(--color-on-surface)]">Lead and abandoned call dispositions</h3>
+                            <p id="report-outcome-codes-help" class="mt-1 text-xs leading-5 text-[var(--color-on-surface-muted)]">
+                                Separate codes with commas or spaces. Each lead status belongs to one group. Other lead statuses count as Unclassified. Leave Abandoned blank to use the dialer's Agent Not Available mapping.
+                            </p>
+                            @error('outcome_disposition_codes')
+                                <p role="alert" class="form-error">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        @forelse($reportDispositionCampaigns as $campaign)
+                            @php($groups = $reportDispositionSettings['outcome_disposition_codes'][$campaign->id] ?? \App\Services\Telephony\ReportDispositionSettingsService::DEFAULT_OUTCOME_CODES)
+                            <fieldset class="border-t border-[var(--color-border)] pt-3">
+                                <legend class="pr-2 text-sm font-semibold text-[var(--color-on-surface)]">{{ $campaign->name }} ({{ $campaign->code }})</legend>
+                                <div class="grid gap-3 sm:grid-cols-3">
+                                    @foreach(['touched' => 'Touched leads', 'untouched' => 'Untouched leads', 'abandoned' => 'Abandoned calls'] as $key => $label)
+                                        @php($field = 'outcome_disposition_codes.'.$campaign->id.'.'.$key)
+                                        @php($inputId = 'report-outcome-'.$campaign->id.'-'.$key)
+                                        <div class="form-field min-w-0">
+                                            <label class="form-label" for="{{ $inputId }}">{{ $label }}</label>
+                                            <input id="{{ $inputId }}"
+                                                   name="outcome_disposition_codes[{{ $campaign->id }}][{{ $key }}]"
+                                                   type="text"
+                                                   maxlength="1000"
+                                                   value="{{ old($field, implode(', ', $groups[$key])) }}"
+                                                   aria-invalid="{{ $errors->has($field) ? 'true' : 'false' }}"
+                                                   aria-describedby="report-outcome-codes-help{{ $errors->has($field) ? ' '.$inputId.'-error' : '' }}"
+                                                   class="form-input w-full">
+                                            @error($field)
+                                                <p id="{{ $inputId }}-error" role="alert" class="form-error">{{ $message }}</p>
+                                            @enderror
+                                        </div>
+                                    @endforeach
+                                </div>
+                                @error('outcome_disposition_codes.'.$campaign->id)
+                                    <p role="alert" class="form-error">{{ $message }}</p>
+                                @enderror
+                            </fieldset>
                         @empty
                             <p class="form-help">No active CRM campaigns are available.</p>
                         @endforelse

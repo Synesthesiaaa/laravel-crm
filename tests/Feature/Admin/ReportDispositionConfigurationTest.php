@@ -105,6 +105,33 @@ class ReportDispositionConfigurationTest extends TestCase
             ->assertRedirect($page)->assertSessionHasErrors('sales_disposition_codes');
     }
 
+    public function test_outcome_codes_are_saved_per_campaign_and_overlapping_lead_groups_are_rejected(): void
+    {
+        $id = Campaign::query()->where('code', 'mbsales')->value('id');
+        $other = Campaign::factory()->create()->id;
+        $page = route('admin.configuration', ['tab' => 'disposition']);
+        $action = route('admin.configuration.report-dispositions.update');
+        $this->actingAs($this->superAdmin)->withSession($this->campaignSession());
+
+        $this->post($action, ['outcome_disposition_codes' => [$id => [
+            'touched' => 'sale, na, SALE', 'untouched' => 'new', 'abandoned' => 'drop; ab',
+        ]]])->assertRedirect($page)->assertSessionHasNoErrors();
+        $settings = app(ReportDispositionSettingsService::class);
+        $this->assertSame(['touched' => ['SALE', 'NA'], 'untouched' => ['NEW'], 'abandoned' => ['DROP', 'AB']], $settings->outcomeDispositionCodes($id));
+        $this->assertSame(['touched' => [], 'untouched' => ['NEW'], 'abandoned' => []], $settings->outcomeDispositionCodes($other));
+        $this->get($page)->assertOk()->assertSee('DROP, AB');
+
+        $this->from($page)->post($action, ['outcome_disposition_codes' => [$id => [
+            'touched' => 'New', 'untouched' => ' NEW ', 'abandoned' => '',
+        ]]])->assertRedirect($page)->assertSessionHasErrors("outcome_disposition_codes.$id.untouched");
+        $this->assertSame(['DROP', 'AB'], $settings->outcomeDispositionCodes($id)['abandoned']);
+
+        $this->post($action, ['outcome_disposition_codes' => [$id => [
+            'touched' => '', 'untouched' => '', 'abandoned' => '',
+        ]]])->assertRedirect($page)->assertSessionHasNoErrors();
+        $this->assertSame(['touched' => [], 'untouched' => [], 'abandoned' => []], $settings->outcomeDispositionCodes($id));
+    }
+
     public function test_non_super_admin_cannot_change_report_disposition_settings(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -115,6 +142,9 @@ class ReportDispositionConfigurationTest extends TestCase
                 'hide_system_dispositions' => '1',
                 'system_disposition_codes' => 'NA,AB',
                 'sales_disposition_codes' => [Campaign::query()->where('code', 'mbsales')->value('id') => 'SALE'],
+                'outcome_disposition_codes' => [Campaign::query()->where('code', 'mbsales')->value('id') => [
+                    'touched' => 'NA', 'untouched' => 'NEW', 'abandoned' => 'DROP',
+                ]],
             ])
             ->assertForbidden();
 

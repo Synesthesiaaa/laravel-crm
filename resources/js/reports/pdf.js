@@ -10,7 +10,8 @@ export function reportPdf(report) {
     const rate = (value, denominator) => denominator === 0 ? '—' : (value == null ? 'Unavailable' : value.toFixed(2) + '%');
     const { summary, leads } = report;
     const inventory = leads.inventory;
-    const currentMetrics = report.metric_version === 2;
+    const currentMetrics = report.metric_version >= 2;
+    const dispositionMetrics = report.metric_version >= 3;
     let cursor = margin;
 
     function write(text, { size = 10, bold = false } = {}) {
@@ -40,6 +41,7 @@ export function reportPdf(report) {
     write('Report summary', { size: 14, bold: true });
     write('Lead totals: ' + count(inventory?.total) + ' total, ' + count(inventory?.touched) + ' touched, '
         + count(inventory?.untouched) + ' untouched');
+    if (dispositionMetrics) write('Unclassified Leads: ' + count(inventory?.unclassified));
     write(currentMetrics ? 'Active Lists: ' + count(inventory?.active_lists) : 'Leads in enabled lists: ' + count(inventory?.active));
     write(count(summary.total_calls) + ' call attempts, ' + count(summary.answered_calls) + ' answered, '
         + rate(summary.answer_rate) + ' answer rate');
@@ -49,7 +51,7 @@ export function reportPdf(report) {
         write('Contact Rate: ' + rate(summary.contact_rate, summary.total_calls) + ' (' + count(summary.answered_calls)
             + ' answered calls / ' + count(summary.total_calls) + ' total calls)');
         write('Abandoned Rate: ' + rate(summary.abandoned_rate, summary.total_calls) + ' (' + count(summary.abandoned_calls)
-            + ' Agent Not Available / ' + count(summary.total_calls) + ' total calls)');
+            + (dispositionMetrics ? ' abandoned dispositions / ' : ' Agent Not Available / ') + count(summary.total_calls) + ' total calls)');
     } else {
         write('Contact Rate: ' + rate(leads.contact_rate, inventory?.touched) + ' (' + count(leads.connected_leads)
             + ' agent-connected leads / ' + count(inventory?.touched) + ' touched leads since list reset)');
@@ -67,17 +69,21 @@ export function reportPdf(report) {
     } else {
         write('Inventory as of ' + inventory.as_of);
         if (currentMetrics) write('All mapped campaigns ' + inventory.campaigns.join(', '));
+        if (dispositionMetrics) write('Summary counts cover active lists. Lead groups use current dispositions.');
         if (!inventory.lists.length) write(currentMetrics ? 'No VICIdial lists in the mapped campaigns.' : 'No VICIdial lists match the selected campaigns.');
         for (const list of inventory.lists) {
             write(list.id + ' · ' + (list.name || 'Unnamed List') + ' (' + list.campaign + ')', { size: 12, bold: true });
             write((list.enabled ? 'Enabled' : 'Disabled') + ' · ' + count(list.total) + ' total · '
-                + count(list.touched) + ' touched · ' + count(list.untouched) + ' untouched');
+                + count(list.touched) + ' touched · ' + count(list.untouched) + ' untouched'
+                + (dispositionMetrics ? ' · ' + count(list.unclassified) + ' unclassified' : ''));
             for (const status of list.statuses) {
                 const buckets = status.attempts.map(({ count: attempts, leads }) =>
                     (attempts === 100 ? '100+' : attempts) + ' × ' + count(leads));
                 const attemptLabel = currentMetrics ? 'VICIdial attempt counter × leads' : 'Call attempts × leads';
-                write((status.code || 'Unspecified') + ' · ' + count(status.touched) + ' touched · '
-                    + count(status.untouched) + ' untouched · ' + attemptLabel + ': ' + buckets.join(', '));
+                const leadCounts = dispositionMetrics
+                    ? count(status.total) + ' total · ' + status.group
+                    : count(status.touched) + ' touched · ' + count(status.untouched) + ' untouched';
+                write((status.code || 'Unspecified') + ' · ' + leadCounts + ' · ' + attemptLabel + ': ' + buckets.join(', '));
             }
         }
     }

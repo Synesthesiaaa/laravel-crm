@@ -20,22 +20,22 @@ class VicidialLeadReportServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_it_counts_lifetime_attempts_and_enabled_lists_across_all_mapped_campaigns(): void
+    public function test_it_classifies_current_statuses_and_counts_leads_inside_enabled_lists(): void
     {
         $this->travelTo(Carbon::parse('2026-08-15 10:00:00', 'Asia/Manila'));
         $db = $this->source();
         $service = $this->service($db);
         $scope = $this->scope();
         app(ReportDispositionSettingsService::class)->update(false, '', [$scope->campaign->id => 'CUSTOM']);
-        config(['vicidial.report_lifetime_history_since' => [77 => '2026-08-01 00:00:00']]);
         $input = $this->report();
         $input['filters']['campaigns'] = 'CAMP_A';
         $input['disposition_rows'] = [$input['disposition_rows'][0]];
         $report = $service->report($scope, $input);
 
-        $this->assertSame(5, $report['inventory']['total']);
-        $this->assertSame(3, $report['inventory']['touched']);
+        $this->assertSame(4, $report['inventory']['total']);
+        $this->assertSame(0, $report['inventory']['touched']);
         $this->assertSame(2, $report['inventory']['untouched']);
+        $this->assertSame(2, $report['inventory']['unclassified']);
         $this->assertSame(4, $report['inventory']['active']);
         $this->assertSame(2, $report['inventory']['active_lists']);
         $this->assertSame(['CAMP_A', 'CAMP_B'], $report['inventory']['campaigns']);
@@ -45,24 +45,27 @@ class VicidialLeadReportServiceTest extends TestCase
             [['count' => 100, 'leads' => 1]],
             collect($report['inventory']['lists'][0]['statuses'])->firstWhere('code', 'NA')['attempts'],
         );
-        $this->assertSame(1, $report['inventory']['lists'][1]['touched']);
+        $this->assertSame(1, $report['inventory']['lists'][1]['untouched']);
         $this->assertSame(3, $report['sales_calls']);
         $this->assertSame([['code' => 'CUSTOM', 'count' => 3]], $report['sales_dispositions']);
 
-        $db->table('vicidial_list')->where('lead_id', 3)->update(['entry_date' => '2025-08-01 00:00:00']);
-        $incomplete = $service->report($scope, $input);
-        $this->assertSame('incomplete_lifetime_history', $incomplete['source_issue']);
-        $this->assertSame(5, $incomplete['inventory']['total']);
-        $this->assertSame(2, $incomplete['inventory']['active_lists']);
-        $this->assertNull($incomplete['inventory']['touched']);
-        $this->assertNull($incomplete['inventory']['untouched']);
-        $this->assertSame(1, $incomplete['inventory']['lists'][1]['touched']);
-
         $db->getSchemaBuilder()->drop('vicidial_log');
+        $db->getSchemaBuilder()->drop('vicidial_log_archive');
+        app(ReportDispositionSettingsService::class)->update(false, '', [], [$scope->campaign->id => [
+            'touched' => 'custom, na',
+            'untouched' => 'new',
+            'abandoned' => '',
+        ]]);
         $withoutLog = $service->report($scope, $input);
-        $this->assertSame(5, $withoutLog['inventory']['total']);
-        $this->assertSame(2, $withoutLog['inventory']['active_lists']);
-        $this->assertNull($withoutLog['inventory']['touched']);
+        $this->assertNull($withoutLog['source_issue']);
+        $this->assertSame(4, $withoutLog['inventory']['total']);
+        $this->assertSame(2, $withoutLog['inventory']['touched']);
+        $this->assertSame(2, $withoutLog['inventory']['untouched']);
+        $this->assertSame(0, $withoutLog['inventory']['unclassified']);
+        $new = collect($withoutLog['inventory']['lists'][0]['statuses'])->firstWhere('code', 'NEW');
+        $this->assertSame(2, $new['total']);
+        $this->assertSame(2, $new['untouched']);
+        $this->assertSame(0, $new['touched']);
 
         $db->table('vicidial_list')->delete();
         $empty = $service->report($scope, $input);

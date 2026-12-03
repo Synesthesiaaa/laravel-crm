@@ -3,9 +3,7 @@
 namespace App\Services\Telephony;
 
 use Illuminate\Database\Connection;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use PDOException;
@@ -36,7 +34,8 @@ class VicidialLeadReportService
             return [...$result, 'source_issue' => 'no_mapped_server'];
         }
 
-        $codes = $this->dispositionSettings->salesDispositionCodes($scope->campaign->id);
+        $campaignId = $scope->campaign->id;
+        $codes = $this->dispositionSettings->salesDispositionCodes($campaignId);
         if ($codes !== []) {
             $result = array_replace($result, $this->sales($report, fn ($campaign, $code) => in_array($code, $codes, true)));
         }
@@ -47,22 +46,13 @@ class VicidialLeadReportService
 
         $issue = null;
         $serverId = $scope->server->getKey();
-        $readReport = function (Connection $db) use ($campaigns, $inventoryCampaigns, $report, $filters, $result, $serverId, &$issue): array {
+        $outcomeCodes = $this->dispositionSettings->outcomeDispositionCodes($campaignId);
+        $leadGroups = array_fill_keys($outcomeCodes['touched'], 'touched') + array_fill_keys($outcomeCodes['untouched'], 'untouched');
+        $readReport = function (Connection $db) use ($campaigns, $inventoryCampaigns, $report, $filters, $result, $leadGroups, $serverId, &$issue): array {
             $db->getPdo();
-            $asOf = now($filters['timezone']);
-            $sourceAsOf = $asOf->copy()->setTimezone(config('vicidial.report_timezone', $filters['timezone']))->toDateTimeString();
-            $historySince = config('vicidial.report_lifetime_history_since.'.$serverId);
-            if (! is_string($historySince) || ! Carbon::canBeCreatedFromFormat($historySince, 'Y-m-d H:i:s') || $historySince > $sourceAsOf) {
-                $historySince = null;
-            }
-
-            $inventory = $this->read($serverId, 'lifetime_attempts', fn () => $this->inventory($db, $inventoryCampaigns, $sourceAsOf, $historySince), $issue)
-                ?? $this->read($serverId, 'inventory', fn () => $this->inventory($db, $inventoryCampaigns), $issue);
+            $inventory = $this->read($serverId, 'inventory', fn () => $this->inventory($db, $inventoryCampaigns, $leadGroups), $issue);
             if ($inventory !== null) {
-                $result['inventory'] = [...$inventory, 'campaigns' => $inventoryCampaigns, 'as_of' => $asOf->toIso8601String()];
-                if ($inventory['touched'] === null) {
-                    $issue ??= 'incomplete_lifetime_history';
-                }
+                $result['inventory'] = [...$inventory, 'campaigns' => $inventoryCampaigns, 'as_of' => now($filters['timezone'])->toIso8601String()];
             }
 
             $statuses = $campaigns === [] ? null : $this->read($serverId, 'status_definitions', fn () => $this->statuses($db, $campaigns), $issue);
@@ -80,91 +70,65 @@ class VicidialLeadReportService
         return [...$reportResult, 'source_issue' => $issue];
     }
 
-    private function inventory(Connection $db, array $campaigns, ?string $asOf = null, ?string $historySince = null): array
+    private function inventory(Connection $db, array $campaigns, array $leadGroups): array
     {
         $leads = $db->table('vicidial_lists as lists')
             ->leftJoin('vicidial_list as leads', 'leads.list_id', '=', 'lists.list_id')
             ->whereIn('lists.campaign_id', $campaigns)
-            ->select('lists.list_id', 'lists.list_name', 'lists.campaign_id', 'lists.active', 'leads.lead_id', 'leads.status')
+            ->select('lists.list_id', 'lists.list_name', 'lists.campaign_id', 'lists.active', 'leads.lead_id')
+            ->selectRaw('UPPER(TRIM(leads.status)) as status')
             ->selectRaw('CASE WHEN leads.called_count >= 100 THEN 100 ELSE COALESCE(leads.called_count, 0) END as attempt_count');
-
-        if ($asOf === null) {
-            $leads->selectRaw('NULL as touched');
-        } else {
-            $live = $this->leadAttempt($db, 'vicidial_log', $asOf);
-            $attemptCondition = 'EXISTS ('.$live->toSql().')';
-            $bindings = $live->getBindings();
-            if ($db->getSchemaBuilder()->hasTable('vicidial_log_archive')) {
-                $archive = $this->leadAttempt($db, 'vicidial_log_archive', $asOf);
-                $attemptCondition .= ' OR EXISTS ('.$archive->toSql().')';
-                $bindings = [...$bindings, ...$archive->getBindings()];
-            }
-            $leads->selectRaw(
-                'CASE WHEN '.$attemptCondition.' THEN 1 WHEN leads.entry_date BETWEEN ? AND ? THEN 0 ELSE NULL END as touched',
-                [...$bindings, $historySince, $asOf],
-            );
-        }
 
         $group = ['list_id', 'list_name', 'campaign_id', 'active', 'status', 'attempt_count'];
         $rows = $db->query()->fromSub($leads, 'inventory')->select($group)
-            ->selectRaw('COUNT(lead_id) as total, SUM(touched) as touched, COUNT(lead_id) - COUNT(touched) as unknown')
+            ->selectRaw('COUNT(lead_id) as total')
             ->groupBy($group)->orderBy('list_id')->orderBy('status')->orderBy('attempt_count')->get();
 
-        $lists = $rows->groupBy('list_id')->map(function (Collection $rows): array {
+        $lists = $rows->groupBy('list_id')->map(function (Collection $rows) use ($leadGroups): array {
             $first = $rows->first();
-            $counts = $rows->where('total', '>', 0);
-            $statuses = $counts->groupBy(fn (object $row): string => trim((string) $row->status))->map(
-                fn (Collection $rows, string|int $status): array => [
+            $statuses = $rows->where('total', '>', 0)->groupBy('status')->map(function (Collection $rows, string|int $status) use ($leadGroups): array {
+                $total = (int) $rows->sum('total');
+                $group = $leadGroups[$status] ?? 'unclassified';
+
+                return [
                     'code' => (string) $status,
-                    ...$this->touchCounts($rows),
+                    'total' => $total,
+                    'group' => $group,
+                    'touched' => $group === 'touched' ? $total : 0,
+                    'untouched' => $group === 'untouched' ? $total : 0,
+                    'unclassified' => $group === 'unclassified' ? $total : 0,
                     'attempts' => $rows->map(fn (object $row): array => [
                         'count' => (int) $row->attempt_count,
                         'leads' => (int) $row->total,
                     ])->values()->all(),
-                ],
-            )->values()->all();
+                ];
+            })->values();
 
             return [
                 'id' => (string) $first->list_id,
                 'name' => (string) $first->list_name,
                 'campaign' => (string) $first->campaign_id,
                 'enabled' => $first->active === 'Y',
-                'total' => (int) $rows->sum('total'),
-                ...$this->touchCounts($rows),
-                'statuses' => $statuses,
+                'total' => $statuses->sum('total'),
+                'touched' => $statuses->sum('touched'),
+                'untouched' => $statuses->sum('untouched'),
+                'unclassified' => $statuses->sum('unclassified'),
+                'statuses' => $statuses->all(),
             ];
         })->values();
 
         $enabled = $lists->where('enabled', true);
-        $complete = $lists->every(fn (array $list): bool => $list['touched'] !== null);
+        $total = $enabled->sum('total');
 
         return [
-            'total' => $lists->sum('total'),
-            'touched' => $complete ? $lists->sum('touched') : null,
-            'untouched' => $complete ? $lists->sum('untouched') : null,
-            'active' => $enabled->sum('total'),
+            'total' => $total,
+            'touched' => $enabled->sum('touched'),
+            'untouched' => $enabled->sum('untouched'),
+            'unclassified' => $enabled->sum('unclassified'),
+            'active' => $total,
             'active_lists' => $enabled->count(),
             'lists' => $lists->all(),
         ];
-    }
-
-    private function leadAttempt(Connection $db, string $table, string $asOf): Builder
-    {
-        return $db->table($table.' as attempt')->selectRaw('1')
-            ->whereColumn('attempt.lead_id', 'leads.lead_id')
-            ->whereColumn('attempt.call_date', '>=', 'leads.entry_date')
-            ->where('attempt.call_date', '<=', $asOf);
-    }
-
-    private function touchCounts(Collection $rows): array
-    {
-        if ($rows->sum('unknown') > 0) {
-            return ['touched' => null, 'untouched' => null];
-        }
-
-        $touched = (int) $rows->sum('touched');
-
-        return ['touched' => $touched, 'untouched' => (int) $rows->sum('total') - $touched];
     }
 
     private function statuses(Connection $db, array $campaigns): array

@@ -66,11 +66,15 @@ class HistoricalTelephonyReportService
             $dispositionScope,
             $selectedCampaignCodes,
         );
+        $configuredAbandonedCodes = $this->reportDispositionSettingsService?->outcomeDispositionCodes($scope->campaign->id)['abandoned'] ?? [];
+        $abandonedCodesByCampaign = $configuredAbandonedCodes === []
+            ? array_change_key_case((array) config('vicidial.report_agent_not_available_codes.'.$scope->server->getKey(), []), CASE_UPPER)
+            : array_fill_keys(array_map('strtoupper', $allowedCampaignCodes), $configuredAbandonedCodes);
         $callStatus = $this->parseCallStatus(
             $current['call_status'] ?? null,
             $selectedCampaignCodes,
             $dispositionScope,
-            array_change_key_case((array) config('vicidial.report_agent_not_available_codes.'.$scope->server->getKey(), []), CASE_UPPER),
+            $abandonedCodesByCampaign,
         );
         $summary = $this->summary($callStatus, $agents, $dispositions, $params['ingroups']);
         $observedAt = now($period['timezone']);
@@ -561,7 +565,7 @@ class HistoricalTelephonyReportService
             $statusBreakdown = $indexes['status'] === null ? '' : (string) ($row[$indexes['status']] ?? '');
             if ($total > 0 && $abandonmentComplete) {
                 $codes = (array) ($agentNotAvailableCodes[strtoupper($campaignCode)] ?? []);
-                $abandonedInRow = $this->countAgentNotAvailable($statusBreakdown, $codes, $total);
+                $abandonedInRow = $this->countAbandonedCalls($statusBreakdown, $codes, $total);
                 $abandonmentComplete = $abandonedInRow !== null;
                 $abandonedCalls += $abandonedInRow ?? 0;
             }
@@ -626,7 +630,7 @@ class HistoricalTelephonyReportService
         ];
     }
 
-    private function countAgentNotAvailable(string $breakdown, array $codes, int $total): ?int
+    private function countAbandonedCalls(string $breakdown, array $codes, int $total): ?int
     {
         $codes = array_filter(
             array_map(fn ($code) => is_string($code) ? $this->normalizeCode($code) : '', $codes),

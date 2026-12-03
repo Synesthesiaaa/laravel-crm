@@ -11,7 +11,6 @@
                 database_schema_unavailable: 'The VICIdial database is missing a table or column needed for this report.',
                 database_connection_failed: 'The CRM could not connect to the mapped VICIdial database. Check the private network route and database connection settings.',
                 database_read_failed: 'The VICIdial database could not supply all report data. Check the CRM log for the failed read.',
-                incomplete_lifetime_history: 'VICIdial call history does not cover all loaded leads. Affected touched and untouched counts are unavailable.',
             };
             return messages[this.leadReport.source_issue] || 'The VICIdial report source is unavailable.';
         },
@@ -55,7 +54,8 @@
             const outcomes = report.leads;
             const summary = report.summary;
             const inventory = outcomes.inventory;
-            const currentMetrics = report.metric_version === 2;
+            const currentMetrics = report.metric_version >= 2;
+            const dispositionMetrics = report.metric_version >= 3;
             const text = (value, x, y, font, color, width = 1096) => {
                 context.font = font;
                 context.fillStyle = color;
@@ -69,6 +69,7 @@
             const muted = '#42566c';
             const touchedColor = '#16766a';
             const untouchedColor = '#4a62ad';
+            const unclassifiedColor = '#657584';
             rect(0, 0, 1200, 896, '#f0f4f8');
             rect(0, 0, 1200, 222, '#153049');
             text('VICIdial Reports', 52, 69, 'bold 47px system-ui', '#ffffff');
@@ -91,6 +92,7 @@
                     : this.outcomeRate(outcomes.abandoned_rate, outcomes.human_answered_calls)],
                 ['Sales Dispositions', this.reportCount(outcomes.sales_calls)],
             ];
+            if (dispositionMetrics) metrics.push(['Unclassified Leads', this.reportCount(inventory?.unclassified)]);
             metrics.forEach(([label, value], index) => {
                 const x = 52 + (index % 4) * 278;
                 const y = 252 + Math.floor(index / 4) * 146;
@@ -99,22 +101,33 @@
                 text(value, x + 20, y + 93, 'bold 39px system-ui', ink, 222);
             });
 
-            text(currentMetrics ? 'Lifetime lead coverage' : 'Lead coverage since each list’s last reset', 52, 582, 'bold 27px system-ui', ink);
+            const coverageLabel = dispositionMetrics ? 'Active-list leads by current disposition group'
+                : (currentMetrics ? 'Lifetime lead coverage' : 'Lead coverage since each list’s last reset');
+            text(coverageLabel, 52, 582, 'bold 27px system-ui', ink);
             const coverageAvailable = inventory?.touched != null && inventory?.untouched != null;
-            const total = coverageAvailable ? inventory.touched + inventory.untouched : 0;
+            const total = coverageAvailable ? inventory.touched + inventory.untouched + (inventory.unclassified ?? 0) : 0;
             if (total > 0) {
-                const touchedWidth = 1096 * inventory.touched / total;
-                rect(52, 604, touchedWidth, 38, touchedColor);
-                rect(52 + touchedWidth, 604, 1096 - touchedWidth, 38, untouchedColor);
-                text('Touched  ' + this.formatNumber(inventory.touched), 52, 678, 'bold 22px system-ui', touchedColor);
-                text('Untouched  ' + this.formatNumber(inventory.untouched), 600, 678, 'bold 22px system-ui', untouchedColor);
+                const groups = [
+                    ['Touched', inventory.touched, touchedColor],
+                    ['Untouched', inventory.untouched, untouchedColor],
+                ];
+                if (dispositionMetrics) groups.push(['Unclassified', inventory.unclassified, unclassifiedColor]);
+                let offset = 52;
+                groups.forEach(([label, value, color], index) => {
+                    const width = 1096 * value / total;
+                    rect(offset, 604, width, 38, color);
+                    offset += width;
+                    text(label + '  ' + this.formatNumber(value), 52 + index * 1096 / groups.length, 678, 'bold 22px system-ui', color);
+                });
             } else if (!inventory) {
                 text('Lead inventory unavailable', 52, 634, '23px system-ui', muted);
             } else {
-                text(coverageAvailable ? 'No leads in the listed campaigns' : 'Lifetime lead coverage unavailable', 52, 634, '23px system-ui', muted);
+                const emptyMessage = dispositionMetrics ? 'No leads in active lists' : 'No leads in the listed campaigns';
+                text(coverageAvailable ? emptyMessage : 'Lifetime lead coverage unavailable', 52, 634, '23px system-ui', muted);
             }
             text(currentMetrics
-                ? 'Contact Rate = answered calls / all calls. Abandoned Rate = Agent Not Available / all calls.'
+                ? 'Contact Rate = answered calls / all calls. Abandoned Rate = '
+                    + (dispositionMetrics ? 'abandoned dispositions' : 'Agent Not Available') + ' / all calls.'
                 : 'Contact rate uses unique agent-connected leads. Abandoned rate uses human-answered outbound calls.', 52, 739, '19px system-ui', muted);
             if (inventory) {
                 const scope = currentMetrics ? 'All mapped campaigns · ' : '';

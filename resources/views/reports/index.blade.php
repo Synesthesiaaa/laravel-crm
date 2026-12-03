@@ -284,7 +284,7 @@
                         <dd class="text-xs text-[var(--color-on-surface-muted)]">Answered calls / all calls</dd>
                         <dt class="report-metric-label mt-3">Abandoned Rate</dt>
                         <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.abandonedRate, dashboard.overview.totalCalls)"></dd>
-                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Agent Not Available / all calls</dd>
+                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Abandoned dispositions / all calls</dd>
                         <dt class="report-metric-label mt-3">Sales Dispositions</dt>
                         <dd class="mt-1 text-lg font-bold tabular-nums" x-text="reportCount(leadReport.sales_calls)"></dd>
                     </div>

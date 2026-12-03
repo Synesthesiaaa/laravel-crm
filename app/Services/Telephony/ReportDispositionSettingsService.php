@@ -12,12 +12,16 @@ class ReportDispositionSettingsService
 
     public const SYSTEM_DISPOSITION_CODES_KEY = 'reports_system_disposition_codes';
 
+    public const DEFAULT_OUTCOME_CODES = ['touched' => [], 'untouched' => ['NEW'], 'abandoned' => []];
+
     private const SALES_CODES_PREFIX = 'reports_sales_disposition_codes:';
 
-    private const CACHE_KEY = 'report_disposition_settings_v2';
+    private const OUTCOME_CODES_PREFIX = 'reports_outcome_disposition_codes:';
+
+    private const CACHE_KEY = 'report_disposition_settings_v3';
 
     /**
-     * @return array{hide_system_dispositions: bool, system_disposition_codes: list<string>, system_disposition_codes_text: string, sales_disposition_codes: array<int, list<string>>}
+     * @return array{hide_system_dispositions: bool, system_disposition_codes: list<string>, system_disposition_codes_text: string, sales_disposition_codes: array<int, list<string>>, outcome_disposition_codes: array<int, array{touched: list<string>, untouched: list<string>, abandoned: list<string>}>}
      */
     public function resolve(): array
     {
@@ -25,6 +29,7 @@ class ReportDispositionSettingsService
             $rows = SystemSetting::query()
                 ->whereIn('setting_key', [self::HIDE_SYSTEM_DISPOSITIONS_KEY, self::SYSTEM_DISPOSITION_CODES_KEY])
                 ->orWhere('setting_key', 'like', self::SALES_CODES_PREFIX.'%')
+                ->orWhere('setting_key', 'like', self::OUTCOME_CODES_PREFIX.'%')
                 ->pluck('setting_value', 'setting_key')
                 ->all();
 
@@ -34,10 +39,15 @@ class ReportDispositionSettingsService
                 : $this->normalizeCodes((array) config('vicidial.report_system_disposition_codes', []));
 
             $salesCodes = [];
+            $outcomeCodes = [];
             foreach ($rows as $key => $value) {
                 if (str_starts_with($key, self::SALES_CODES_PREFIX)) {
                     $campaignId = (int) substr($key, strlen(self::SALES_CODES_PREFIX));
                     $salesCodes[$campaignId] = $this->normalizeCodes((string) $value);
+                }
+                if (str_starts_with($key, self::OUTCOME_CODES_PREFIX)) {
+                    $campaignId = (int) substr($key, strlen(self::OUTCOME_CODES_PREFIX));
+                    $outcomeCodes[$campaignId] = json_decode((string) $value, true) ?? self::DEFAULT_OUTCOME_CODES;
                 }
             }
 
@@ -46,6 +56,7 @@ class ReportDispositionSettingsService
                 'system_disposition_codes' => $codes,
                 'system_disposition_codes_text' => implode(', ', $codes),
                 'sales_disposition_codes' => $salesCodes,
+                'outcome_disposition_codes' => $outcomeCodes,
             ];
         });
     }
@@ -71,6 +82,12 @@ class ReportDispositionSettingsService
         return $this->resolve()['sales_disposition_codes'][$campaignId] ?? [];
     }
 
+    /** @return array{touched: list<string>, untouched: list<string>, abandoned: list<string>} */
+    public function outcomeDispositionCodes(int $campaignId): array
+    {
+        return $this->resolve()['outcome_disposition_codes'][$campaignId] ?? self::DEFAULT_OUTCOME_CODES;
+    }
+
     /**
      * @param  string|array<int, mixed>  $codes
      * @return list<string>
@@ -92,13 +109,16 @@ class ReportDispositionSettingsService
         )));
     }
 
-    /** @param array<int, string|null> $salesCodesByCampaign */
-    public function update(bool $hideSystemDispositions, string $codes, array $salesCodesByCampaign = []): void
+    /**
+     * @param  array<int, string|null>  $salesCodesByCampaign
+     * @param  array<int, array{touched: string|null, untouched: string|null, abandoned: string|null}>  $outcomeCodesByCampaign
+     */
+    public function update(bool $hideSystemDispositions, string $codes, array $salesCodesByCampaign = [], array $outcomeCodesByCampaign = []): void
     {
         $before = $this->resolve();
         $normalizedCodes = $this->normalizeCodes($codes);
 
-        DB::transaction(function () use ($hideSystemDispositions, $normalizedCodes, $salesCodesByCampaign): void {
+        DB::transaction(function () use ($hideSystemDispositions, $normalizedCodes, $salesCodesByCampaign, $outcomeCodesByCampaign): void {
             SystemSetting::query()->updateOrCreate(
                 ['setting_key' => self::HIDE_SYSTEM_DISPOSITIONS_KEY],
                 ['setting_value' => $hideSystemDispositions ? '1' : '0'],
@@ -111,6 +131,13 @@ class ReportDispositionSettingsService
                 SystemSetting::query()->updateOrCreate(
                     ['setting_key' => self::SALES_CODES_PREFIX.$campaignId],
                     ['setting_value' => implode(',', $this->normalizeCodes((string) $salesCodes))],
+                );
+            }
+            foreach ($outcomeCodesByCampaign as $campaignId => $groups) {
+                $normalizedGroups = array_map(fn (?string $group): array => $this->normalizeCodes((string) $group), $groups);
+                SystemSetting::query()->updateOrCreate(
+                    ['setting_key' => self::OUTCOME_CODES_PREFIX.$campaignId],
+                    ['setting_value' => json_encode($normalizedGroups, JSON_THROW_ON_ERROR)],
                 );
             }
         });
