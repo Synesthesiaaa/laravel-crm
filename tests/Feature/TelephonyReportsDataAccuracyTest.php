@@ -70,7 +70,7 @@ class TelephonyReportsDataAccuracyTest extends TestCase
             ->assertJsonPath('data.summary.total_calls', 1000)
             ->assertJsonPath('data.summary.answered_calls', 140)
             ->assertJsonPath('data.summary.answer_rate', 14)
-            ->assertJsonPath('data.summary.contact_rate', null)
+            ->assertJsonPath('data.summary.contact_rate', 14)
             ->assertJsonPath('data.call_volume.labels', array_map(static fn (int $hour): string => str_pad((string) $hour, 2, '0', STR_PAD_LEFT), range(0, 23)))
             ->assertJsonPath('data.call_volume.values.8', 100)
             ->assertJsonPath('data.call_volume.values.9', 900)

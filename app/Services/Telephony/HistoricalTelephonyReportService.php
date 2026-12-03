@@ -70,6 +70,7 @@ class HistoricalTelephonyReportService
             $current['call_status'] ?? null,
             $selectedCampaignCodes,
             $dispositionScope,
+            array_change_key_case((array) config('vicidial.report_agent_not_available_codes.'.$scope->server->getKey(), []), CASE_UPPER),
         );
         $summary = $this->summary($callStatus, $agents, $dispositions, $params['ingroups']);
         $observedAt = now($period['timezone']);
@@ -422,6 +423,10 @@ class HistoricalTelephonyReportService
         $agentDataAvailable = in_array($agents['state'] ?? null, ['data', 'confirmed_zero'], true);
         $totalCalls = $callDataAvailable ? ($callStatus['total_calls'] ?? null) : null;
         $answeredCalls = $callDataAvailable ? ($callStatus['answered_calls'] ?? null) : null;
+        $answerRate = $totalCalls !== null && $answeredCalls !== null
+            ? ($totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 2) : 0)
+            : null;
+        $abandonedCalls = $callDataAvailable ? ($callStatus['abandoned_calls'] ?? null) : null;
         $dispositionCalls = in_array($dispositions['state'] ?? null, ['data', 'confirmed_zero'], true)
             ? $dispositions['total_calls']
             : null;
@@ -431,13 +436,11 @@ class HistoricalTelephonyReportService
         return [
             'total_calls' => $totalCalls,
             'answered_calls' => $answeredCalls,
-            'answer_rate' => $totalCalls !== null && $answeredCalls !== null
-                ? ($totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 2) : 0)
-                : null,
+            'answer_rate' => $answerRate,
             'disposition_calls' => $dispositionCalls,
-            'abandoned_calls' => null,
-            'abandoned_rate' => null,
-            'contact_rate' => null,
+            'abandoned_calls' => $abandonedCalls,
+            'abandoned_rate' => $abandonedCalls !== null && $totalCalls > 0 ? round(100 * $abandonedCalls / $totalCalls, 2) : null,
+            'contact_rate' => $totalCalls > 0 ? $answerRate : null,
             'average_talk_time_seconds' => $averageTalk,
             'agents_with_activity' => $agentCount,
             'calls_per_agent' => blank($ingroups) && $agentCount !== null && $agentCount > 0 && $totalCalls !== null
@@ -453,6 +456,7 @@ class HistoricalTelephonyReportService
         ?OperationResult $result,
         ?array $allowedCampaignCodes = null,
         string $dispositionScope = 'all',
+        array $agentNotAvailableCodes = [],
     ): array {
         $empty = [
             'available' => false,
@@ -505,6 +509,8 @@ class HistoricalTelephonyReportService
         $allowed = $this->campaignDisplayMap($allowedCampaignCodes);
         $systemCodes = $this->systemDispositionCodes();
         $parseFailures = 0;
+        $abandonedCalls = 0;
+        $abandonmentComplete = true;
         $hasHourly = false;
         $hasStatusData = false;
         $hasStatuses = false;
@@ -552,7 +558,15 @@ class HistoricalTelephonyReportService
                 $hourMap[$hour] = ($hourMap[$hour] ?? 0) + $pair['value'];
                 $hasHourly = true;
             }
-            $statusPairs = $indexes['status'] === null ? [] : $this->pairs($row[$indexes['status']] ?? '', ',', '-');
+            $statusBreakdown = $indexes['status'] === null ? '' : (string) ($row[$indexes['status']] ?? '');
+            if ($total > 0 && $abandonmentComplete) {
+                $codes = (array) ($agentNotAvailableCodes[strtoupper($campaignCode)] ?? []);
+                $abandonedInRow = $this->countAgentNotAvailable($statusBreakdown, $codes, $total);
+                $abandonmentComplete = $abandonedInRow !== null;
+                $abandonedCalls += $abandonedInRow ?? 0;
+            }
+
+            $statusPairs = $this->pairs($statusBreakdown, ',', '-');
             foreach ($statusPairs as $pair) {
                 $status = $this->normalizeCode($pair['label']);
                 $hasStatusData = true;
@@ -597,6 +611,7 @@ class HistoricalTelephonyReportService
             'state' => $parseFailures > 0 ? 'degraded' : $state,
             'total_calls' => $totalCalls,
             'answered_calls' => $answeredCalls,
+            'abandoned_calls' => $parseFailures === 0 && $abandonmentComplete ? $abandonedCalls : null,
             'campaigns' => array_values($campaignMap),
             'status_totals' => $statusMap,
             'status_state' => $parseFailures > 0 ? 'degraded' : ($hasStatuses
@@ -609,6 +624,30 @@ class HistoricalTelephonyReportService
                 'state' => $parseFailures > 0 ? 'degraded' : ($hasHourly ? ($totalCalls === 0 ? 'confirmed_zero' : 'data') : 'unsupported'),
             ],
         ];
+    }
+
+    private function countAgentNotAvailable(string $breakdown, array $codes, int $total): ?int
+    {
+        $codes = array_filter(
+            array_map(fn ($code) => is_string($code) ? $this->normalizeCode($code) : '', $codes),
+            fn (string $code): bool => $code !== '',
+        );
+        if ($codes === [] || $breakdown === '') {
+            return null;
+        }
+
+        $counts = [];
+        foreach (explode(',', $breakdown) as $entry) {
+            [$label, $rawCount] = array_pad(explode('-', trim($entry), 2), 2, null);
+            $code = $this->normalizeCode($label);
+            $count = $this->callCount($rawCount);
+            if ($code === '' || $count === null || array_key_exists($code, $counts)) {
+                return null;
+            }
+            $counts[$code] = $count;
+        }
+
+        return array_sum($counts) === $total ? array_sum(array_intersect_key($counts, array_flip($codes))) : null;
     }
 
     /**

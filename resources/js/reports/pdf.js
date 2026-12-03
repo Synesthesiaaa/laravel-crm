@@ -10,6 +10,7 @@ export function reportPdf(report) {
     const rate = (value, denominator) => denominator === 0 ? '—' : (value == null ? 'Unavailable' : value.toFixed(2) + '%');
     const { summary, leads } = report;
     const inventory = leads.inventory;
+    const currentMetrics = report.metric_version === 2;
     let cursor = margin;
 
     function write(text, { size = 10, bold = false } = {}) {
@@ -38,15 +39,23 @@ export function reportPdf(report) {
     if (report.reconciliation !== 'approved') write('Native VICIdial reconciliation pending');
     write('Report summary', { size: 14, bold: true });
     write('Lead totals: ' + count(inventory?.total) + ' total, ' + count(inventory?.touched) + ' touched, '
-        + count(inventory?.untouched) + ' untouched, ' + count(inventory?.active) + ' in enabled lists');
+        + count(inventory?.untouched) + ' untouched');
+    write(currentMetrics ? 'Active Lists: ' + count(inventory?.active_lists) : 'Leads in enabled lists: ' + count(inventory?.active));
     write(count(summary.total_calls) + ' call attempts, ' + count(summary.answered_calls) + ' answered, '
         + rate(summary.answer_rate) + ' answer rate');
     write(count(summary.disposition_calls) + ' calls matching the disposition filter; '
         + count(summary.agents_with_activity) + ' agents with activity');
-    write('Contact Rate: ' + rate(leads.contact_rate, inventory?.touched) + ' (' + count(leads.connected_leads)
-        + ' agent-connected leads / ' + count(inventory?.touched) + ' touched leads since list reset)');
-    write('Abandoned Rate: ' + rate(leads.abandoned_rate, leads.human_answered_calls) + ' (' + count(leads.abandoned_calls)
-        + ' no-agent drops / ' + count(leads.human_answered_calls) + ' human-answered outbound calls)');
+    if (currentMetrics) {
+        write('Contact Rate: ' + rate(summary.contact_rate, summary.total_calls) + ' (' + count(summary.answered_calls)
+            + ' answered calls / ' + count(summary.total_calls) + ' total calls)');
+        write('Abandoned Rate: ' + rate(summary.abandoned_rate, summary.total_calls) + ' (' + count(summary.abandoned_calls)
+            + ' Agent Not Available / ' + count(summary.total_calls) + ' total calls)');
+    } else {
+        write('Contact Rate: ' + rate(leads.contact_rate, inventory?.touched) + ' (' + count(leads.connected_leads)
+            + ' agent-connected leads / ' + count(inventory?.touched) + ' touched leads since list reset)');
+        write('Abandoned Rate: ' + rate(leads.abandoned_rate, leads.human_answered_calls) + ' (' + count(leads.abandoned_calls)
+            + ' no-agent drops / ' + count(leads.human_answered_calls) + ' human-answered outbound calls)');
+    }
     write('Sales Dispositions: ' + count(leads.sales_calls), { bold: true });
     if (leads.sales_dispositions.length) {
         write(leads.sales_dispositions.map(({ code, count: sales }) => code + ' ' + count(sales)).join(' · '));
@@ -57,7 +66,8 @@ export function reportPdf(report) {
         write('Lead inventory unavailable.');
     } else {
         write('Inventory as of ' + inventory.as_of);
-        if (!inventory.lists.length) write('No VICIdial lists match the selected campaigns.');
+        if (currentMetrics) write('All mapped campaigns ' + inventory.campaigns.join(', '));
+        if (!inventory.lists.length) write(currentMetrics ? 'No VICIdial lists in the mapped campaigns.' : 'No VICIdial lists match the selected campaigns.');
         for (const list of inventory.lists) {
             write(list.id + ' · ' + (list.name || 'Unnamed List') + ' (' + list.campaign + ')', { size: 12, bold: true });
             write((list.enabled ? 'Enabled' : 'Disabled') + ' · ' + count(list.total) + ' total · '
@@ -65,8 +75,9 @@ export function reportPdf(report) {
             for (const status of list.statuses) {
                 const buckets = status.attempts.map(({ count: attempts, leads }) =>
                     (attempts === 100 ? '100+' : attempts) + ' × ' + count(leads));
+                const attemptLabel = currentMetrics ? 'VICIdial attempt counter × leads' : 'Call attempts × leads';
                 write((status.code || 'Unspecified') + ' · ' + count(status.touched) + ' touched · '
-                    + count(status.untouched) + ' untouched · Call attempts × leads: ' + buckets.join(', '));
+                    + count(status.untouched) + ' untouched · ' + attemptLabel + ': ' + buckets.join(', '));
             }
         }
     }

@@ -12,8 +12,6 @@ use PDOException;
 
 class VicidialLeadReportService
 {
-    private const TOUCHED = "COALESCE(leads.called_since_last_reset, '') <> 'N'";
-
     public function __construct(
         private VicidialHistoricalCallProvider $provider,
         private ReportDispositionSettingsService $dispositionSettings,
@@ -23,19 +21,18 @@ class VicidialLeadReportService
     {
         $filters = $report['filters'];
         $campaigns = $scope->narrowCampaignCodes($filters['campaigns'] ?? null);
+        $inventoryCampaigns = $scope->historicalCampaignCodes();
         $result = [
             'source_issue' => null,
             'inventory' => null,
-            'connected_leads' => null,
-            'contact_rate' => null,
-            'human_answered_calls' => null,
-            'abandoned_calls' => null,
-            'abandoned_rate' => null,
+            'contact_rate' => $report['summary']['contact_rate'] ?? null,
+            'abandoned_calls' => $report['summary']['abandoned_calls'] ?? null,
+            'abandoned_rate' => $report['summary']['abandoned_rate'] ?? null,
             'sales_calls' => null,
             'sales_dispositions' => [],
         ];
 
-        if ($scope->server === null || $campaigns === []) {
+        if ($scope->server === null || $inventoryCampaigns === []) {
             return [...$result, 'source_issue' => 'no_mapped_server'];
         }
 
@@ -48,33 +45,28 @@ class VicidialLeadReportService
             return [...$result, 'source_issue' => 'database_not_configured'];
         }
 
-        // VICIdial stores call dates as local wall-clock times.
-        $timezone = $filters['timezone'];
-        $asOf = now($timezone);
-        $start = Carbon::parse($report['report_scope']['start'], $timezone)->toDateTimeString();
-        $end = Carbon::parse($report['report_scope']['end_exclusive'], $timezone)->min($asOf)->toDateTimeString();
-
         $issue = null;
         $serverId = $scope->server->getKey();
-        $readReport = function (Connection $db) use ($campaigns, $report, $filters, $asOf, $start, $end, $result, $serverId, &$issue): array {
+        $readReport = function (Connection $db) use ($campaigns, $inventoryCampaigns, $report, $filters, $result, $serverId, &$issue): array {
             $db->getPdo();
-            $inventory = $this->read($serverId, 'inventory', fn () => $this->inventory($db, $campaigns), $issue);
+            $asOf = now($filters['timezone']);
+            $sourceAsOf = $asOf->copy()->setTimezone(config('vicidial.report_timezone', $filters['timezone']))->toDateTimeString();
+            $historySince = config('vicidial.report_lifetime_history_since.'.$serverId);
+            if (! is_string($historySince) || ! Carbon::canBeCreatedFromFormat($historySince, 'Y-m-d H:i:s') || $historySince > $sourceAsOf) {
+                $historySince = null;
+            }
+
+            $inventory = $this->read($serverId, 'lifetime_attempts', fn () => $this->inventory($db, $inventoryCampaigns, $sourceAsOf, $historySince), $issue)
+                ?? $this->read($serverId, 'inventory', fn () => $this->inventory($db, $inventoryCampaigns), $issue);
             if ($inventory !== null) {
-                $result['inventory'] = [...$inventory, 'as_of' => $asOf->toIso8601String()];
-                $connected = $this->read($serverId, 'agent_connections', fn () => $this->connectedLeads($db, $inventory, $asOf->toDateTimeString()), $issue);
-                $result['connected_leads'] = $connected;
-                $result['contact_rate'] = $this->rate($connected, $inventory['touched']);
-                if ($connected === null) {
-                    $issue ??= 'incomplete_agent_history';
+                $result['inventory'] = [...$inventory, 'campaigns' => $inventoryCampaigns, 'as_of' => $asOf->toIso8601String()];
+                if ($inventory['touched'] === null) {
+                    $issue ??= 'incomplete_lifetime_history';
                 }
             }
 
-            $statuses = $this->read($serverId, 'status_definitions', fn () => $this->statuses($db, $campaigns), $issue);
+            $statuses = $campaigns === [] ? null : $this->read($serverId, 'status_definitions', fn () => $this->statuses($db, $campaigns), $issue);
             if ($statuses !== null) {
-                if (blank($filters['ingroups'] ?? null)) {
-                    $outcomes = $this->read($serverId, 'outbound_outcomes', fn () => $this->outboundOutcomes($db, $campaigns, $statuses, $start, $end), $issue);
-                    $result = array_replace($result, $outcomes ?? []);
-                }
                 $result = array_replace($result, $this->sales(
                     $report,
                     fn ($campaign, $code) => ($this->status($statuses, $campaign, $code)->sale ?? 'N') === 'Y',
@@ -88,17 +80,35 @@ class VicidialLeadReportService
         return [...$reportResult, 'source_issue' => $issue];
     }
 
-    private function inventory(Connection $db, array $campaigns): array
+    private function inventory(Connection $db, array $campaigns, ?string $asOf = null, ?string $historySince = null): array
     {
-        $rows = $db->table('vicidial_lists as lists')
+        $leads = $db->table('vicidial_lists as lists')
             ->leftJoin('vicidial_list as leads', 'leads.list_id', '=', 'lists.list_id')
             ->whereIn('lists.campaign_id', $campaigns)
-            ->select('lists.list_id', 'lists.list_name', 'lists.campaign_id', 'lists.active', 'leads.status')
-            ->selectRaw('CASE WHEN leads.called_count >= 100 THEN 100 ELSE COALESCE(leads.called_count, 0) END as attempt_count')
-            ->selectRaw('COUNT(leads.lead_id) as total')
-            ->selectRaw('SUM(CASE WHEN leads.lead_id IS NOT NULL AND '.self::TOUCHED.' THEN 1 ELSE 0 END) as touched')
-            ->groupBy('lists.list_id', 'lists.list_name', 'lists.campaign_id', 'lists.active', 'leads.status', 'attempt_count')
-            ->orderBy('lists.list_id')->orderBy('leads.status')->orderBy('attempt_count')->get();
+            ->select('lists.list_id', 'lists.list_name', 'lists.campaign_id', 'lists.active', 'leads.lead_id', 'leads.status')
+            ->selectRaw('CASE WHEN leads.called_count >= 100 THEN 100 ELSE COALESCE(leads.called_count, 0) END as attempt_count');
+
+        if ($asOf === null) {
+            $leads->selectRaw('NULL as touched');
+        } else {
+            $live = $this->leadAttempt($db, 'vicidial_log', $asOf);
+            $attemptCondition = 'EXISTS ('.$live->toSql().')';
+            $bindings = $live->getBindings();
+            if ($db->getSchemaBuilder()->hasTable('vicidial_log_archive')) {
+                $archive = $this->leadAttempt($db, 'vicidial_log_archive', $asOf);
+                $attemptCondition .= ' OR EXISTS ('.$archive->toSql().')';
+                $bindings = [...$bindings, ...$archive->getBindings()];
+            }
+            $leads->selectRaw(
+                'CASE WHEN '.$attemptCondition.' THEN 1 WHEN leads.entry_date BETWEEN ? AND ? THEN 0 ELSE NULL END as touched',
+                [...$bindings, $historySince, $asOf],
+            );
+        }
+
+        $group = ['list_id', 'list_name', 'campaign_id', 'active', 'status', 'attempt_count'];
+        $rows = $db->query()->fromSub($leads, 'inventory')->select($group)
+            ->selectRaw('COUNT(lead_id) as total, SUM(touched) as touched, COUNT(lead_id) - COUNT(touched) as unknown')
+            ->groupBy($group)->orderBy('list_id')->orderBy('status')->orderBy('attempt_count')->get();
 
         $lists = $rows->groupBy('list_id')->map(function (Collection $rows): array {
             $first = $rows->first();
@@ -106,8 +116,7 @@ class VicidialLeadReportService
             $statuses = $counts->groupBy(fn (object $row): string => trim((string) $row->status))->map(
                 fn (Collection $rows, string|int $status): array => [
                     'code' => (string) $status,
-                    'touched' => (int) $rows->sum('touched'),
-                    'untouched' => (int) ($rows->sum('total') - $rows->sum('touched')),
+                    ...$this->touchCounts($rows),
                     'attempts' => $rows->map(fn (object $row): array => [
                         'count' => (int) $row->attempt_count,
                         'leads' => (int) $row->total,
@@ -121,124 +130,46 @@ class VicidialLeadReportService
                 'campaign' => (string) $first->campaign_id,
                 'enabled' => $first->active === 'Y',
                 'total' => (int) $rows->sum('total'),
-                'touched' => (int) $rows->sum('touched'),
-                'untouched' => (int) ($rows->sum('total') - $rows->sum('touched')),
+                ...$this->touchCounts($rows),
                 'statuses' => $statuses,
             ];
         })->values();
 
+        $enabled = $lists->where('enabled', true);
+        $complete = $lists->every(fn (array $list): bool => $list['touched'] !== null);
+
         return [
             'total' => $lists->sum('total'),
-            'touched' => $lists->sum('touched'),
-            'untouched' => $lists->sum('untouched'),
-            'active' => $lists->where('enabled', true)->sum('total'),
+            'touched' => $complete ? $lists->sum('touched') : null,
+            'untouched' => $complete ? $lists->sum('untouched') : null,
+            'active' => $enabled->sum('total'),
+            'active_lists' => $enabled->count(),
             'lists' => $lists->all(),
         ];
     }
 
-    private function connectedLeads(Connection $db, array $inventory, string $end): ?int
+    private function leadAttempt(Connection $db, string $table, string $asOf): Builder
     {
-        $lists = collect($inventory['lists'])->where('touched', '>', 0)->values();
-        if ($lists->isEmpty()) {
-            return 0;
-        }
-
-        $cycleStarts = $db->table('vicidial_admin_log')
-            ->where('event_section', 'LISTS')->where('event_date', '<', $end)
-            ->whereIn('record_id', $lists->pluck('id')->all())
-            ->whereIn('event_code', ['ADMIN RESET LIST', 'ADMIN API RESET LIST', 'ADMIN ADD LIST', 'ADMIN API ADD LIST'])
-            ->groupBy('record_id')->selectRaw('record_id, MAX(event_date) as started_at');
-        $starts = (clone $cycleStarts)->pluck('started_at', 'record_id');
-
-        if ($starts->count() !== $lists->count()) {
-            return null;
-        }
-
-        $archiveAgents = $db->getSchemaBuilder()->hasTable('vicidial_agent_log_archive');
-        $calls = $this->outboundCalls($db, $lists->pluck('campaign')->unique()->all(), $starts->min(), $end, $db->getSchemaBuilder()->hasTable('vicidial_log_archive'));
-        $leads = $db->query()->fromSub($calls, 'calls')
-            ->joinSub($cycleStarts, 'cycles', 'cycles.record_id', '=', 'calls.list_id')
-            ->join('vicidial_lists as lists', function ($join): void {
-                $join->on('lists.list_id', '=', 'calls.list_id')->on('lists.campaign_id', '=', 'calls.campaign_id');
-            })
-            ->join('vicidial_list as leads', function ($join): void {
-                $join->on('leads.lead_id', '=', 'calls.lead_id')->on('leads.list_id', '=', 'calls.list_id');
-            })
-            ->whereColumn('calls.call_date', '>=', 'cycles.started_at')
-            ->whereRaw(self::TOUCHED);
-        $loggedCounts = (clone $leads)->groupBy('calls.list_id')
-            ->selectRaw('calls.list_id, COUNT(DISTINCT leads.lead_id) as total')->pluck('total', 'list_id');
-
-        foreach ($lists as $list) {
-            if ((int) ($loggedCounts[$list['id']] ?? 0) !== $list['touched']) {
-                return null;
-            }
-        }
-
-        return $leads->where(function (Builder $query) use ($archiveAgents): void {
-            $query->whereExists($this->agentConnection('vicidial_agent_log'));
-            if ($archiveAgents) {
-                $query->orWhereExists($this->agentConnection('vicidial_agent_log_archive'));
-            }
-        })->distinct()->count('leads.lead_id');
+        return $db->table($table.' as attempt')->selectRaw('1')
+            ->whereColumn('attempt.lead_id', 'leads.lead_id')
+            ->whereColumn('attempt.call_date', '>=', 'leads.entry_date')
+            ->where('attempt.call_date', '<=', $asOf);
     }
 
-    private function agentConnection(string $table): callable
+    private function touchCounts(Collection $rows): array
     {
-        return static fn (Builder $agent) => $agent->from($table.' as agent')
-            ->whereColumn('agent.lead_id', 'calls.lead_id')->whereColumn('agent.uniqueid', 'calls.uniqueid')
-            ->whereColumn('agent.campaign_id', 'calls.campaign_id')
-            ->where('agent.talk_epoch', '>', 0)->where('agent.talk_sec', '>', 0)
-            ->where('agent.user', '<>', '')->whereNotIn('agent.user', ['VDAD', 'VDCL']);
-    }
-
-    private function outboundCalls(Connection $db, array $campaigns, string $start, string $end, bool $archive): Builder
-    {
-        $select = fn (string $table): Builder => $db->table($table.' as log')
-            ->select('log.uniqueid', 'log.lead_id', 'log.list_id', 'log.campaign_id', 'log.status', 'log.term_reason', 'log.call_date')
-            ->whereIn('log.campaign_id', $campaigns)
-            ->where('log.call_date', '>=', $start)->where('log.call_date', '<', $end);
-        $calls = $select('vicidial_log');
-
-        if ($archive) {
-            $calls->unionAll($select('vicidial_log_archive')->whereNotExists(
-                fn (Builder $live) => $live->from('vicidial_log as current_log')->whereColumn('current_log.uniqueid', 'log.uniqueid'),
-            ));
+        if ($rows->sum('unknown') > 0) {
+            return ['touched' => null, 'untouched' => null];
         }
 
-        return $calls;
-    }
+        $touched = (int) $rows->sum('touched');
 
-    private function outboundOutcomes(Connection $db, array $campaigns, array $statuses, string $start, string $end): array
-    {
-        $calls = $this->outboundCalls($db, $campaigns, $start, $end, $db->getSchemaBuilder()->hasTable('vicidial_log_archive'));
-        $groups = $db->query()->fromSub($calls, 'calls')
-            ->select('campaign_id', 'status', 'term_reason')->selectRaw('COUNT(*) as total')
-            ->groupBy('campaign_id', 'status', 'term_reason')->get();
-        $answered = 0;
-        $abandoned = 0;
-        foreach ($groups as $row) {
-            $status = $this->status($statuses, $row->campaign_id, $row->status);
-            // VICIdial's outbound no-agent branch records QUEUETIMEOUT after a live answer.
-            $noAgent = $row->term_reason === 'QUEUETIMEOUT';
-            if ($noAgent || ($status->human_answered ?? 'N') === 'Y') {
-                $answered += (int) $row->total;
-            }
-            if ($noAgent) {
-                $abandoned += (int) $row->total;
-            }
-        }
-
-        return [
-            'human_answered_calls' => $answered,
-            'abandoned_calls' => $abandoned,
-            'abandoned_rate' => $this->rate($abandoned, $answered),
-        ];
+        return ['touched' => $touched, 'untouched' => (int) $rows->sum('total') - $touched];
     }
 
     private function statuses(Connection $db, array $campaigns): array
     {
-        $columns = ['status', 'human_answered', 'sale'];
+        $columns = ['status', 'sale'];
 
         return [
             'global' => $db->table('vicidial_statuses')->get($columns)->keyBy(fn (object $row) => $this->key($row->status)),
@@ -280,11 +211,6 @@ class VicidialLeadReportService
     private function key(?string $value): string
     {
         return strtoupper(trim((string) $value));
-    }
-
-    private function rate(?int $count, int $total): ?float
-    {
-        return $count !== null && $total > 0 ? round(100 * $count / $total, 2) : null;
     }
 
     private function read(?int $serverId, string $section, callable $operation, ?string &$issue): mixed

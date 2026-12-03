@@ -20,39 +20,56 @@ class VicidialLeadReportServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_it_counts_the_scoped_list_inventory_and_call_outcomes(): void
+    public function test_it_counts_lifetime_attempts_and_enabled_lists_across_all_mapped_campaigns(): void
     {
         $this->travelTo(Carbon::parse('2026-08-15 10:00:00', 'Asia/Manila'));
         $db = $this->source();
         $service = $this->service($db);
         $scope = $this->scope();
         app(ReportDispositionSettingsService::class)->update(false, '', [$scope->campaign->id => 'CUSTOM']);
-        $report = $service->report($scope, $this->report());
+        config(['vicidial.report_lifetime_history_since' => [77 => '2026-08-01 00:00:00']]);
+        $input = $this->report();
+        $input['filters']['campaigns'] = 'CAMP_A';
+        $input['disposition_rows'] = [$input['disposition_rows'][0]];
+        $report = $service->report($scope, $input);
 
         $this->assertSame(5, $report['inventory']['total']);
         $this->assertSame(3, $report['inventory']['touched']);
         $this->assertSame(2, $report['inventory']['untouched']);
         $this->assertSame(4, $report['inventory']['active']);
+        $this->assertSame(2, $report['inventory']['active_lists']);
+        $this->assertSame(['CAMP_A', 'CAMP_B'], $report['inventory']['campaigns']);
         $this->assertSame(['101', '102', '103'], array_column($report['inventory']['lists'], 'id'));
         $this->assertSame(0, $report['inventory']['lists'][2]['total']);
         $this->assertSame(
             [['count' => 100, 'leads' => 1]],
             collect($report['inventory']['lists'][0]['statuses'])->firstWhere('code', 'NA')['attempts'],
         );
-        $this->assertSame(1, $report['connected_leads']);
-        $this->assertSame(33.33, $report['contact_rate']);
-        $this->assertSame(5, $report['human_answered_calls']);
-        $this->assertSame(2, $report['abandoned_calls']);
-        $this->assertSame(40.0, $report['abandoned_rate']);
+        $this->assertSame(1, $report['inventory']['lists'][1]['touched']);
         $this->assertSame(3, $report['sales_calls']);
         $this->assertSame([['code' => 'CUSTOM', 'count' => 3]], $report['sales_dispositions']);
 
-        $db->table('vicidial_admin_log')->where('record_id', '101')->delete();
-        $missingReset = $service->report($scope, $this->report());
-        $this->assertNull($missingReset['contact_rate']);
-        $this->assertSame('incomplete_agent_history', $missingReset['source_issue']);
-        $this->assertSame(40.0, $missingReset['abandoned_rate']);
-        $this->assertSame(3, $missingReset['inventory']['touched']);
+        $db->table('vicidial_list')->where('lead_id', 3)->update(['entry_date' => '2025-08-01 00:00:00']);
+        $incomplete = $service->report($scope, $input);
+        $this->assertSame('incomplete_lifetime_history', $incomplete['source_issue']);
+        $this->assertSame(5, $incomplete['inventory']['total']);
+        $this->assertSame(2, $incomplete['inventory']['active_lists']);
+        $this->assertNull($incomplete['inventory']['touched']);
+        $this->assertNull($incomplete['inventory']['untouched']);
+        $this->assertSame(1, $incomplete['inventory']['lists'][1]['touched']);
+
+        $db->getSchemaBuilder()->drop('vicidial_log');
+        $withoutLog = $service->report($scope, $input);
+        $this->assertSame(5, $withoutLog['inventory']['total']);
+        $this->assertSame(2, $withoutLog['inventory']['active_lists']);
+        $this->assertNull($withoutLog['inventory']['touched']);
+
+        $db->table('vicidial_list')->delete();
+        $empty = $service->report($scope, $input);
+        $this->assertSame(0, $empty['inventory']['total']);
+        $this->assertSame(0, $empty['inventory']['touched']);
+        $this->assertSame(0, $empty['inventory']['untouched']);
+        $this->assertSame(2, $empty['inventory']['active_lists']);
     }
 
     public function test_sales_can_use_confirmed_codes_when_the_mapped_database_is_unreachable(): void
@@ -98,7 +115,7 @@ class VicidialLeadReportServiceTest extends TestCase
     {
         return new VicidialCampaignScope(
             Campaign::factory()->create(['code' => 'crm']),
-            new VicidialServer(['db_host' => 'fixture', 'db_username' => 'fixture']),
+            (new VicidialServer(['db_host' => 'fixture', 'db_username' => 'fixture']))->forceFill(['id' => 77]),
             collect(['CAMP_A', 'CAMP_B'])->map(fn ($campaign) => new CampaignVicidialMapping([
                 'vicidial_campaign_code' => $campaign,
                 'is_enabled' => true,
@@ -125,7 +142,7 @@ class VicidialLeadReportServiceTest extends TestCase
         $db = DB::build(['driver' => 'sqlite', 'database' => ':memory:']);
         $db->unprepared(<<<'SQL'
             CREATE TABLE vicidial_lists (list_id INTEGER PRIMARY KEY, list_name TEXT, campaign_id TEXT, active TEXT);
-            CREATE TABLE vicidial_list (lead_id INTEGER PRIMARY KEY, list_id INTEGER, status TEXT, called_count INTEGER, called_since_last_reset TEXT);
+            CREATE TABLE vicidial_list (lead_id INTEGER PRIMARY KEY, list_id INTEGER, status TEXT, called_count INTEGER, called_since_last_reset TEXT, entry_date TEXT DEFAULT '2026-08-01 00:00:00');
             CREATE TABLE vicidial_log (uniqueid TEXT PRIMARY KEY, lead_id INTEGER, list_id INTEGER, campaign_id TEXT, status TEXT, term_reason TEXT, call_date TEXT);
             CREATE TABLE vicidial_log_archive AS SELECT * FROM vicidial_log;
             CREATE TABLE vicidial_agent_log (uniqueid TEXT, lead_id INTEGER, campaign_id TEXT, user TEXT, talk_epoch INTEGER, talk_sec INTEGER);
@@ -134,9 +151,9 @@ class VicidialLeadReportServiceTest extends TestCase
             CREATE TABLE vicidial_statuses (status TEXT, human_answered TEXT, sale TEXT);
             CREATE TABLE vicidial_campaign_statuses (status TEXT, human_answered TEXT, sale TEXT, campaign_id TEXT);
             INSERT INTO vicidial_lists VALUES (101, 'Current', 'CAMP_A', 'Y'), (102, 'Disabled', 'CAMP_B', 'N'), (103, 'Empty', 'CAMP_B', 'Y'), (105, 'Outside scope', 'OTHER', 'Y');
-            INSERT INTO vicidial_list VALUES
+            INSERT INTO vicidial_list (lead_id, list_id, status, called_count, called_since_last_reset) VALUES
                 (1, 101, 'CUSTOM', 2, 'Y2'), (2, 101, 'NA', 105, 'Y1'), (3, 101, 'NEW', 0, 'N'),
-                (4, 102, 'DROP', 1, 'D'), (5, 105, 'SALE', 1, 'Y'), (6, 101, 'NEW', 0, 'N');
+                (4, 102, 'NEW', 0, 'N'), (5, 105, 'SALE', 1, 'Y'), (6, 101, 'NEW', 0, 'N');
             INSERT INTO vicidial_admin_log VALUES
                 ('101', 'LISTS', 'ADMIN RESET LIST', '2026-08-14 08:00:00'),
                 ('101', 'LISTS', 'ADMIN API RESET LIST FAILED', '2026-08-14 10:00:00'),
@@ -150,10 +167,10 @@ class VicidialLeadReportServiceTest extends TestCase
                 ('no-answer', 2, 101, 'CAMP_A', 'NA', 'NONE', '2026-08-14 09:35:00'),
                 ('old', 2, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 07:59:00'),
                 ('outside', 5, 105, 'OTHER', 'DROP', 'QUEUETIMEOUT', '2026-08-14 09:00:00'),
-                ('next-day', 4, 102, 'CAMP_B', 'DROP', 'QUEUETIMEOUT', '2026-08-15 00:00:00');
+                ('future', 3, 101, 'CAMP_A', 'NA', 'NONE', '2026-08-16 00:00:00');
             INSERT INTO vicidial_log_archive VALUES
                 ('one', 1, 101, 'CAMP_A', 'CUSTOM', 'AGENT', '2026-08-14 09:00:00'),
-                ('archived-drop', 4, 102, 'CAMP_B', 'DROP', 'QUEUETIMEOUT', '2026-08-14 09:30:00');
+                ('archived-drop', 4, 104, 'CAMP_A', 'NA', 'NONE', '2026-08-13 09:30:00');
             INSERT INTO vicidial_agent_log VALUES
                 ('one', 1, 'CAMP_A', 'agent', 10, 3), ('two', 1, 'CAMP_A', 'agent', 12, 4),
                 ('old', 2, 'CAMP_A', 'agent', 9, 5), ('no-answer', 2, 'CAMP_A', 'agent', 13, 0);

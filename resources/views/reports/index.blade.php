@@ -280,11 +280,11 @@
                     </div>
                     <div class="min-w-0 border-b border-[var(--color-border)] p-4 sm:p-5">
                         <dt class="report-metric-label">Contact Rate</dt>
-                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(leadReport.contact_rate, leadReport.inventory?.touched)"></dd>
-                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Agent-connected leads / touched leads since list reset</dd>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.contactRate, dashboard.overview.totalCalls)"></dd>
+                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Answered calls / all calls</dd>
                         <dt class="report-metric-label mt-3">Abandoned Rate</dt>
-                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(leadReport.abandoned_rate, leadReport.human_answered_calls)"></dd>
-                        <dd class="text-xs text-[var(--color-on-surface-muted)]">No-agent drops / human-answered outbound calls</dd>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.abandonedRate, dashboard.overview.totalCalls)"></dd>
+                        <dd class="text-xs text-[var(--color-on-surface-muted)]">Agent Not Available / all calls</dd>
                         <dt class="report-metric-label mt-3">Sales Dispositions</dt>
                         <dd class="mt-1 text-lg font-bold tabular-nums" x-text="reportCount(leadReport.sales_calls)"></dd>
                     </div>
@@ -703,6 +703,8 @@ window.telephonyReports = function () {
                 totalCalls: null,
                 answeredCalls: null,
                 answerRate: null,
+                contactRate: null,
+                abandonedRate: null,
                 averageTalkTimeSeconds: null,
                 agentsWithActivity: null,
                 callsPerAgent: null,
@@ -1053,6 +1055,8 @@ window.telephonyReports = function () {
                 totalCalls: summary.total_calls,
                 answeredCalls: summary.answered_calls,
                 answerRate: summary.answer_rate,
+                contactRate: summary.contact_rate,
+                abandonedRate: summary.abandoned_rate,
                 averageTalkTimeSeconds: summary.average_talk_time_seconds ?? null,
                 agentsWithActivity: summary.agents_with_activity,
                 callsPerAgent: summary.calls_per_agent,

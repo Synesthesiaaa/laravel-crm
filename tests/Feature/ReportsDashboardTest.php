@@ -78,6 +78,7 @@ class ReportsDashboardTest extends TestCase
         $response->assertSee('Calls Matching Disposition Filter');
         $response->assertSee('Contact Rate');
         $response->assertSee('Abandoned Rate');
+        $response->assertSee('Active Lists');
         $response->assertSee('Sales Dispositions');
         $response->assertSee('VICIdial Lead Lists');
         $response->assertSee('Download PDF');
@@ -97,11 +98,23 @@ class ReportsDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.lead_report.inventory', null);
         $export = $response->json('data.export');
+        $snapshot = json_decode($export['snapshot'], true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $snapshot['metric_version']);
+        $this->assertStringContainsString('Active Lists', view('reports.download', ['report' => $snapshot])->render());
 
         $download = $this->postJson(route('reports.download'), $export)->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
             ->assertHeader('Content-Disposition', 'attachment; filename="vicidial-report.pdf"');
         $this->assertStringStartsWith('%PDF-', $download->getContent());
+
+        unset($snapshot['metric_version']);
+        $snapshot['leads'] += ['connected_leads' => null, 'human_answered_calls' => null];
+        $legacySnapshot = json_encode($snapshot, JSON_THROW_ON_ERROR);
+        $this->postJson(route('reports.download'), [
+            'snapshot' => $legacySnapshot,
+            'signature' => hash_hmac('sha256', 'reports-pdf:'.$user->id.':'.$legacySnapshot, (string) config('app.key')),
+        ])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('Active Leads', view('reports.download', ['report' => $snapshot])->render());
 
         $this->postJson(route('reports.download'), [
             ...$export,
@@ -279,6 +292,71 @@ class ReportsDashboardTest extends TestCase
         });
     }
 
+    public function test_analytical_rates_use_the_same_scoped_call_counts_with_or_without_lead_inventory(): void
+    {
+        $campaign = Campaign::factory()->create(['code' => 'campaign-a']);
+        $server = VicidialServer::factory()->create([
+            'campaign_code' => 'campaign-a',
+            'api_url' => 'https://reports-a.example/agc/api.php',
+            'api_user' => 'report-user',
+            'api_pass' => 'report-pass',
+            'db_host' => '',
+        ]);
+        $this->mapCampaign($campaign, $server, 'CAMP_A', 'CAMP_B');
+        config(['vicidial.report_agent_not_available_codes' => [
+            $server->id => ['CAMP_A' => ['ANA'], 'CAMP_B' => ['CUSTOM']],
+        ]]);
+        app(ReportDispositionSettingsService::class)->update(false, 'ANA,CUSTOM');
+
+        $status = "CAMP_A|80|20|08-80|ANA-4,NA-56,SALE-20\nCAMP_B|20|20|08-20|CUSTOM-1,SALE-19\nTOTAL|100|40|08-100|ANA-4,CUSTOM-1,NA-56,SALE-39";
+        Http::fake(function ($request) use (&$status) {
+            if (($request->data()['function'] ?? null) !== 'call_status_stats') {
+                return Http::response('', 200);
+            }
+
+            return Http::response(isset($request->data()['ingroups'])
+                ? 'CAMP_A/IN|10|3|08-10|ANA-2,SALE-8'
+                : $status, 200);
+        });
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_TEAM_LEADER]))
+            ->withSession(['campaign' => 'campaign-a']);
+        $filters = ['campaign' => 'campaign-a', 'include_lead_report' => 1, 'disposition_scope' => 'exclude_system'];
+
+        foreach (['api.reports.dashboard', 'api.reports.today'] as $endpoint) {
+            $this->getJson(route($endpoint, $filters))->assertOk()
+                ->assertJsonPath('data.summary.total_calls', 100)
+                ->assertJsonPath('data.summary.answered_calls', 40)
+                ->assertJsonPath('data.summary.contact_rate', 40)
+                ->assertJsonPath('data.summary.abandoned_calls', 5)
+                ->assertJsonPath('data.summary.abandoned_rate', 5)
+                ->assertJsonPath('data.lead_report.inventory', null)
+                ->assertJsonPath('data.lead_report.contact_rate', 40)
+                ->assertJsonMissingPath('data.status_totals.ANA');
+        }
+
+        $this->getJson(route('api.reports.dashboard', ['ingroups' => 'IN'] + $filters))->assertOk()
+            ->assertJsonPath('data.summary.contact_rate', 30)
+            ->assertJsonPath('data.summary.abandoned_rate', 20);
+
+        $status = 'CAMP_A|10|2|08-10|SALE-10';
+        $this->getJson(route('api.reports.dashboard', $filters))->assertOk()
+            ->assertJsonPath('data.summary.abandoned_rate', 0);
+
+        foreach (['SALE-9', 'SALE-10,BAD-nope', 'SALE-10,SALE-0', ''] as $incomplete) {
+            $status = 'CAMP_A|10|2|08-10|'.$incomplete;
+            $this->getJson(route('api.reports.dashboard', $filters))->assertOk()
+                ->assertJsonPath('data.summary.contact_rate', 20)
+                ->assertJsonPath('data.summary.abandoned_rate', null);
+        }
+
+        $status = 'CAMP_A|0|0|08-0|';
+        $this->getJson(route('api.reports.dashboard', $filters))->assertOk()
+            ->assertJsonPath('data.summary.total_calls', 0)
+            ->assertJsonPath('data.summary.contact_rate', null)
+            ->assertJsonPath('data.summary.abandoned_rate', null);
+    }
+
     public function test_disposition_defaults_and_explicit_filters_preserve_full_call_totals(): void
     {
         SystemSetting::query()->insert([
@@ -329,7 +407,7 @@ class ReportsDashboardTest extends TestCase
             ->assertJsonPath('data.summary.total_calls', 6381)
             ->assertJsonPath('data.summary.answered_calls', 55)
             ->assertJsonPath('data.summary.answer_rate', 0.86)
-            ->assertJsonPath('data.summary.contact_rate', null)
+            ->assertJsonPath('data.summary.contact_rate', 0.86)
             ->assertJsonPath('data.summary.abandoned_rate', null)
             ->assertJsonPath('data.campaigns.0.total_calls', 6381)
             ->assertJsonPath('data.call_volume.values.8', 6381)

@@ -11,6 +11,7 @@ class ReportDownloadService
     {
         $filters = $report['filters'];
         $snapshot = json_encode([
+            'metric_version' => 2,
             'campaign' => $filters['crm_campaign'],
             'mapped_campaigns' => $filters['campaigns'],
             'start' => $filters['query_date'],

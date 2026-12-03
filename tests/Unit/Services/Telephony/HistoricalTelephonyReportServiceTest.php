@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 class HistoricalTelephonyReportServiceTest extends TestCase
 {
-    public function test_dispositions_do_not_define_answer_contact_or_abandonment_rates(): void
+    public function test_contact_rate_uses_answered_attempts_and_abandonment_requires_a_verified_mapping(): void
     {
         config()->set('vicidial.report_system_disposition_codes', ['SYS']);
         config()->set('vicidial.report_disposition_groups.contacted', []);
@@ -33,7 +33,7 @@ class HistoricalTelephonyReportServiceTest extends TestCase
         $this->assertSame(10, $data['disposition_summary']['code_totals']['ANA']);
         $this->assertNull($data['summary']['abandoned_calls']);
         $this->assertNull($data['summary']['abandoned_rate']);
-        $this->assertNull($data['summary']['contact_rate']);
+        $this->assertSame(60.0, $data['summary']['contact_rate']);
         $this->assertNull($data['campaigns'][0]['abandoned_rate']);
         $this->assertNull($data['campaigns'][0]['contact_rate']);
     }
@@ -66,7 +66,7 @@ class HistoricalTelephonyReportServiceTest extends TestCase
             $this->assertSame($answerRate, $data['summary']['answer_rate']);
             $this->assertSame($dispositionCalls, $data['summary']['disposition_calls']);
             $this->assertNull($data['summary']['abandoned_rate']);
-            $this->assertNull($data['summary']['contact_rate']);
+            $this->assertSame($total > 0 ? $answerRate : null, $data['summary']['contact_rate']);
             $this->assertSame($answerRate, $data['campaigns'][0]['answer_rate']);
         }
     }

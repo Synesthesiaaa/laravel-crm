@@ -68,9 +68,7 @@ class ReportingController extends Controller
         if ($includeLeadReport) {
             $scope = app(CrmCampaignVicidialScopeResolver::class)->resolve($campaign);
             $data['lead_report'] = app(VicidialLeadReportService::class)->report($scope, $data);
-            foreach (['contact_rate', 'abandoned_rate', 'abandoned_calls', 'sales_calls'] as $metric) {
-                $data['summary'][$metric] = $data['lead_report'][$metric];
-            }
+            $data['summary']['sales_calls'] = $data['lead_report']['sales_calls'];
             $data['export'] = app(ReportDownloadService::class)->snapshot($data, $request->user());
         }
         if ($today) {

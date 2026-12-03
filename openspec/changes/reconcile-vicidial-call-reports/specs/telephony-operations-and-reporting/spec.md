@@ -29,13 +29,25 @@ The system SHALL use the unfiltered VICIdial call-status totals for the selected
 
 ### Requirement: Reported answers and independently supported outcome rates
 
-The analytical report SHALL compute Answer Rate from the VICIdial answered attempt count and its corresponding total attempts. Contact Rate and Abandoned Rate SHALL require verified source evidence for their respective official definitions.
+The analytical report SHALL calculate Contact Rate and Answer Rate from the answered attempt count and corresponding total call attempts in Status Breakdown. Abandoned Rate SHALL divide the verified Agent Not Available disposition count by that same total call count. The rates SHALL use the selected campaign, in-group, date range and report timezone. Counts SHALL be summed across included groups before rates are calculated. Display-only disposition filters SHALL NOT affect the headline rates.
 
-#### Scenario: A disposition report includes ANA or non-system outcomes
+#### Scenario: Rates agree with Status Breakdown
 
-- **WHEN** an outcome is available solely as a parsed disposition
-- **THEN** the disposition may appear in the breakdown
-- **AND** the system does not infer an official contact or abandonment rate from that disposition alone
+- **WHEN** the scoped report has 100 total call attempts, 40 answered attempts, and 5 verified Agent Not Available dispositions
+- **THEN** Contact Rate is 40.00% and Abandoned Rate is 5.00%
+- **AND** the same rates are shown if a display filter hides the Agent Not Available disposition
+
+#### Scenario: Call evidence or a disposition mapping is incomplete
+
+- **WHEN** call totals, answered totals, or status evidence required for a rate is incomplete, contradictory, or unmapped
+- **THEN** the affected rate is unavailable and other verified metrics remain visible
+- **AND** a disposition count by itself is insufficient to publish a rate
+
+#### Scenario: The call denominator or abandonment numerator is zero
+
+- **WHEN** the call source confirms zero attempts
+- **THEN** Contact Rate and Abandoned Rate have no percentage and the report renders a dash
+- **AND** when total attempts are positive and the complete status source confirms zero Agent Not Available calls, Abandoned Rate is 0.00%
 
 ### Requirement: Native report reconciliation before campaign approval
 
