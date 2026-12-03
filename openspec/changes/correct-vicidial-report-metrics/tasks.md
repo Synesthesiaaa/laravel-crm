@@ -31,6 +31,10 @@
 - [x] 5.4 Sync the delta with `openspec/specs/telephony-operations-and-reporting/spec.md` after validation. Check for an overlapping outcome-rate requirement in `reconcile-vicidial-call-reports` so its pending archive cannot restore older wording. Run strict OpenSpec validation.
 - [ ] 5.5 Archive after source reconciliation and Operations approval are complete.
 
+## 6. Allow slow analytical responses
+
+- [x] 6.1 Give Today and Historical a 30-second browser deadline and identify timeouts in the existing retry notice. Keep the Live deadline and stale snapshot behavior. Reproduce the five-second failure and verify both analytical modes accept a 5.5-second response in Playwright.
+
 ## Verification evidence
 
 - The reporting regression suite passed 46 tests and 518 assertions covering scoped rates, status parsing, read failures, lifetime touch state, list totals, exports, report roles and Operations Insights using synthetic sources.

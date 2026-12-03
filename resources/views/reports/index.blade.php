@@ -873,6 +873,8 @@ window.telephonyReports = function () {
                         include_lead_report: this.mode === 'live' ? undefined : 1,
                     },
                     signal: controller.signal,
+                    // Historical reports can read a comparison period after the current snapshot.
+                    timeout: this.mode === 'live' ? undefined : 30_000,
                 });
                 if (controller.signal.aborted || key !== this.reportRequestKey()) {
                     return;
@@ -889,7 +891,10 @@ window.telephonyReports = function () {
                 if (controller.signal.aborted || key !== this.reportRequestKey()) {
                     return;
                 }
-                this.errorMessage = e.response?.data?.message || 'Failed to load report data.';
+                const timedOut = e.code === 'ETIMEDOUT' || e.code === 'ECONNABORTED';
+                this.errorMessage = timedOut
+                    ? 'The report took too long to load. Select Retry to request it again.'
+                    : e.response?.data?.message || 'Failed to load report data.';
                 if (this.mode !== 'live' && this.hasDashboardSnapshot && this.reportIsCurrent) {
                     this.dashboard.availability = {
                         ...this.dashboard.availability,

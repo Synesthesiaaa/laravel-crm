@@ -8,7 +8,7 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "test:js": "node --test tests/JavaScript/agent-capture-webform.test.js tests/JavaScript/form-visibility.test.js tests/JavaScript/preferences-storage.test.js tests/JavaScript/echo-config.test.js tests/JavaScript/user-import-panel.test.js tests/JavaScript/email-template-content.test.js tests/JavaScript/reports-pdf.test.js"
+        "test:js": "node --test tests/JavaScript/agent-capture-webform.test.js tests/JavaScript/form-visibility.test.js tests/JavaScript/preferences-storage.test.js tests/JavaScript/echo-config.test.js tests/JavaScript/user-import-panel.test.js tests/JavaScript/email-template-content.test.js tests/JavaScript/reports-pdf.test.js tests/JavaScript/reports-refresh.test.js"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
