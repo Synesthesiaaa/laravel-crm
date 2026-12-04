@@ -32,7 +32,7 @@ Historical and Today use the same VICIdial sources. Today selects the current ca
 
 Disposition filters change the matching subtotal and disposition breakdowns. The full attempt count, answer count, hourly volume, Contact Rate, and Abandoned Rate use the full disposition population. The optional funnel uses configured disposition groups. Use the native VICIdial report for official figures while a campaign shows **Native VICIdial reconciliation pending**. [Reconciliation runbook](../operations/vicidial-report-reconciliation.md)
 
-In **Historical** and **Today**, inventory covers all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. Disabled lists are available in the list details. A list reset that changes lead statuses can change their groups. Select **Download PDF** for list details or **Download JPG** for an infographic of the current report. A dash indicates a rate with a zero denominator.
+In **Historical** and **Today**, the Lead Lists panel shows active lists across all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. A list reset that changes lead statuses can change their groups. Select **Download PDF** for list details or **Download JPG** for an infographic of the current report. A dash indicates a rate with a zero denominator.
 
 Super Admins can set the campaign codes under **Admin → Configuration → Disposition → Lead and abandoned call dispositions**. Enter the VICIdial codes for each group and select **Save Report Disposition Settings**. Use each lead status in at most one lead group.
 

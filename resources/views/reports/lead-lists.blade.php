@@ -2,7 +2,7 @@
     <div class="report-section-header">
         <div>
             <h3 id="lead-lists-title" class="report-section-title">VICIdial Lead Lists</h3>
-            <p class="text-xs text-[var(--color-on-surface-muted)]">Summary counts cover active lists across all mapped campaigns. Lead groups use current dispositions.</p>
+            <p class="text-xs text-[var(--color-on-surface-muted)]">Active lists across all mapped campaigns. Lead groups use current dispositions.</p>
         </div>
         <p class="text-xs text-[var(--color-on-surface-muted)]" x-show="leadReport.inventory"
            x-text="leadReport.inventory ? 'Inventory as of ' + new Date(leadReport.inventory.as_of).toLocaleString(undefined, { timeZone: filters.timezone, timeZoneName: 'short' }) : ''"></p>
@@ -18,14 +18,14 @@
     <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="leadReport.source_issue"
        x-text="leadReportSourceMessage"></p>
     <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="!leadReport.inventory && !leadReport.source_issue">Lead inventory unavailable.</p>
-    <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="leadReport.inventory?.lists.length === 0">No VICIdial lists in the mapped campaigns.</p>
+    <p class="mt-3 text-sm text-[var(--color-on-surface-muted)]" x-show="leadReport.inventory?.active_lists === 0">No active VICIdial lists in the mapped campaigns.</p>
 
     <div class="mt-4 space-y-2">
-        <template x-for="list in leadReport.inventory?.lists || []" :key="list.id">
+        <template x-for="list in (leadReport.inventory?.lists || []).filter(list => list.enabled)" :key="list.id">
             <details class="rounded-lg border border-[var(--color-border)] p-3">
                 <summary class="cursor-pointer">
                     <span class="font-semibold" x-text="list.id + ' · ' + (list.name || 'Unnamed List')"></span>
-                    <span class="text-sm text-[var(--color-on-surface-muted)]" x-text="list.campaign + ' · ' + (list.enabled ? 'Enabled' : 'Disabled')"></span>
+                    <span class="text-sm text-[var(--color-on-surface-muted)]" x-text="list.campaign"></span>
                     <span class="block text-sm text-[var(--color-on-surface-muted)]"
                           x-text="reportCount(list.total) + ' total · ' + reportCount(list.touched) + ' touched · ' + reportCount(list.untouched) + ' untouched · ' + reportCount(list.unclassified) + ' unclassified'"></span>
                 </summary>
