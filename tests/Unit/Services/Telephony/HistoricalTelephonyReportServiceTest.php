@@ -152,6 +152,31 @@ class HistoricalTelephonyReportServiceTest extends TestCase
         $this->assertSame(['campaign-a', 'campaign-b'], array_column($data['campaigns'], 'campaign'));
     }
 
+    public function test_source_averages_can_be_displayed_without_inventing_pause_counts_or_duration_totals(): void
+    {
+        $reporting = Mockery::mock(ReportingService::class);
+        $reporting->shouldReceive('historicalSnapshot')->once()->andReturn($this->snapshot(
+            [['campaign-a', '10', '4', '', 'SALE-4,NA-6']],
+            [
+                ['user', 'campaign', 'calls', 'avg_wait_time', 'pause_time', 'avg_pause_time_per_event', 'pause_count'],
+                ['agent-a', 'campaign-a', '8', '00:00:10', '240', '00:01:00', ''],
+                ['agent-b', 'campaign-a', '2', '00:00:40', '30', '', '3'],
+            ],
+            [['campaign', 'ingroup', 'SALE'], ['campaign-a', 'IN', '4']],
+        ));
+
+        $data = (new HistoricalTelephonyReportService($reporting, $this->legacyScopeResolver(), null))->dashboard(
+            null, 'crm-campaign', ['query_date' => '2026-11-05'],
+        );
+
+        $this->assertSame(60.0, $data['agents'][0]['avg_pause_time_seconds']);
+        $this->assertSame(10.0, $data['agents'][1]['avg_pause_time_seconds']);
+        $this->assertSame(270, $data['agent_summary']['total_pause_time_seconds']);
+        $this->assertNull($data['agent_summary']['average_pause_time_seconds']);
+        $this->assertSame(16.0, $data['agent_summary']['average_wait_time_seconds']);
+        $this->assertNull($data['agent_summary']['total_wait_time_seconds']);
+    }
+
     public function test_funnel_is_empty_without_disposition_classification_configuration(): void
     {
         config()->set('vicidial.report_disposition_groups', [

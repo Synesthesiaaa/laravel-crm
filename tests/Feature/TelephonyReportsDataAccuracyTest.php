@@ -6,6 +6,7 @@ use App\Models\Campaign;
 use App\Models\CampaignVicidialMapping;
 use App\Models\User;
 use App\Models\VicidialServer;
+use App\Services\Telephony\ReportDispositionSettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -23,7 +24,9 @@ class TelephonyReportsDataAccuracyTest extends TestCase
         ]);
 
         [$campaign, $server] = $this->campaignAndServer();
+        $server->update(['db_host' => '']);
         $this->mapCampaign($campaign, $server, 'CAMP_A', 'camp_b');
+        app(ReportDispositionSettingsService::class)->update(false, '', [$campaign->id => 'SALE']);
         CampaignVicidialMapping::factory()->create([
             'campaign_id' => $campaign->id,
             'vicidial_server_id' => $server->id,
@@ -42,10 +45,11 @@ class TelephonyReportsDataAccuracyTest extends TestCase
                     'OTHER/IN|9999|9999|10-9999|SALE-9999',
                 ]), 200),
                 'agent_stats_export' => Http::response(implode("\n", [
-                    'campaign_id|user|full_name|calls|total_talk_time|ready_time|other_time',
-                    'camp_a|agent-a|Agent A|100|1000|600|300',
-                    'CAMP_B|agent-a|Agent A|900|9000|1800|1200',
-                    'OTHER|agent-b|Agent B|9999|9999|9999|9999',
+                    'campaign_id|user|full_name|calls|total_talk_time|ready_time|other_time|total_wait_time|pause_time|pause_count',
+                    'camp_a|agent-a|Agent A|100|1000|600|300|250|600|3',
+                    'CAMP_B|AGENT-A|Agent A|900|9000|1800|1200|4750|900|9',
+                    'CAMP_B|agent-b|Agent B|0|0|0|0|0|0|0',
+                    'OTHER|agent-c|Agent C|9999|9999|9999|9999|9999|9999|9999',
                 ]), 200),
                 'call_dispo_report' => Http::response(implode("\n", [
                     'campaign|ingroup|NA|SALE',
@@ -64,6 +68,7 @@ class TelephonyReportsDataAccuracyTest extends TestCase
                 'query_date' => '2026-08-20',
                 'end_date' => '2026-08-26',
                 'timezone' => 'Asia/Manila',
+                'include_lead_report' => 1,
             ]));
 
         $response->assertOk()
@@ -71,6 +76,24 @@ class TelephonyReportsDataAccuracyTest extends TestCase
             ->assertJsonPath('data.summary.answered_calls', 140)
             ->assertJsonPath('data.summary.answer_rate', 14)
             ->assertJsonPath('data.summary.contact_rate', 14)
+            ->assertJsonPath('data.summary.sales_calls', 110)
+            ->assertJsonPath('data.summary.sales_per_attempt_rate', 11)
+            ->assertJsonPath('data.summary.sales_per_answer_rate', 78.57)
+            ->assertJsonCount(2, 'data.agents')
+            ->assertJsonPath('data.agents.0.total_wait_time_seconds', 5000)
+            ->assertJsonPath('data.agents.0.avg_wait_time_seconds', 5)
+            ->assertJsonPath('data.agents.0.total_pause_time_seconds', 1500)
+            ->assertJsonPath('data.agents.0.avg_pause_time_seconds', 125)
+            ->assertJsonPath('data.agents.1.total_pause_time_seconds', 0)
+            ->assertJsonPath('data.agents.1.avg_pause_time_seconds', null)
+            ->assertJsonPath('data.agent_summary.agents_with_activity', 2)
+            ->assertJsonPath('data.agent_summary.total_calls', 1000)
+            ->assertJsonPath('data.agent_summary.calls_per_agent', 500)
+            ->assertJsonPath('data.agent_summary.total_talk_time_seconds', 10000)
+            ->assertJsonPath('data.agent_summary.total_wait_time_seconds', 5000)
+            ->assertJsonPath('data.agent_summary.total_pause_time_seconds', 1500)
+            ->assertJsonPath('data.agent_summary.average_wait_time_seconds', 5)
+            ->assertJsonPath('data.agent_summary.average_pause_time_seconds', 125)
             ->assertJsonPath('data.call_volume.labels', array_map(static fn (int $hour): string => str_pad((string) $hour, 2, '0', STR_PAD_LEFT), range(0, 23)))
             ->assertJsonPath('data.call_volume.values.8', 100)
             ->assertJsonPath('data.call_volume.values.9', 900)

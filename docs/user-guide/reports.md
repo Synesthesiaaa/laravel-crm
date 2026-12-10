@@ -27,12 +27,17 @@ Historical and Today use the same VICIdial sources. Today selects the current ca
 | Contact Rate | Answered calls divided by all calls in Status Breakdown. |
 | Abandoned Rate | Calls with an Abandoned disposition configured for the CRM campaign divided by all calls in the selected period. Blank settings use the dialer's Agent Not Available mapping. |
 | Sales Dispositions | Calls matching the disposition filter with a VICIdial sales-tagged status. The disposition panel shows the counts by sales code. |
+| Sales % of Call Attempts and Sales % of Answered Calls | The sales disposition count divided by total attempts and by answered calls, respectively. |
 | Calls per Agent | Total attempts divided by agents with activity, rounded to two decimals. Requires an available, equivalently scoped agent count. |
 | Average Talk Time | Total talk seconds divided by agent calls from the agent export, rounded to one decimal. |
 
 Disposition filters change the matching subtotal and disposition breakdowns. The full attempt count, answer count, hourly volume, Contact Rate, and Abandoned Rate use the full disposition population. The optional funnel uses configured disposition groups. Use the native VICIdial report for official figures while a campaign shows **Native VICIdial reconciliation pending**. [Reconciliation runbook](../operations/vicidial-report-reconciliation.md)
 
-In **Historical** and **Today**, the Lead Lists panel shows active lists across all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. A list reset that changes lead statuses can change their groups. Select **Download PDF** for list details or **Download JPG** for an infographic of the current report. A dash indicates a rate with a zero denominator.
+In **Historical** and **Today**, the Lead Lists panel shows active lists across all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. A list reset that changes lead statuses can change their groups.
+
+The **Agent Performance Table** totals the displayed agents, their calls, and their talk, wait, and pause durations. Wait averages are per call. Pause averages are per pause event and appear when VICIdial supplies enough information to calculate them. **Talk Time Balance** uses the same totals and divides agent calls by the number of agents in the table.
+
+Select **Download PDF** to capture the report and fit its width across as many pages as needed. Select **Download JPG** for the same report as one full-height image. Both include the charts, tables, and active lead-list details. A dash indicates a rate with a zero denominator.
 
 Super Admins can set the campaign codes under **Admin → Configuration → Disposition → Lead and abandoned call dispositions**. Enter the VICIdial codes for each group and select **Save Report Disposition Settings**. Use each lead status in at most one lead group.
 

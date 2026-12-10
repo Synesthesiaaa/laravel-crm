@@ -5,7 +5,7 @@
 @section('header-title', 'Telephony Reports')
 
 @section('content')
-<div x-data="telephonyReports()" class="reports-page space-y-6">
+<div x-data="telephonyReports()" x-ref="reportPage" class="reports-page space-y-6">
     <x-page-header
         title="Telephony Reports"
         description="Historical performance, trends, and management reporting."
@@ -75,9 +75,10 @@
                     </span>
                     <span x-text="loading ? 'Loading...' : 'Refresh Reports'">Refresh Reports</span>
                 </button>
-                <div x-show="mode !== 'live'" class="flex flex-wrap gap-2">
+                <div x-show="mode !== 'live'" class="flex flex-wrap gap-2" data-html2canvas-ignore>
                     <button type="button" class="btn-secondary" @click="downloadReport('pdf')" :disabled="!canDownloadReport">Download PDF</button>
                     <button type="button" class="btn-secondary" @click="downloadReport('jpg')" :disabled="!canDownloadReport">Download JPG</button>
+                    <span x-show="downloadingReport" x-cloak class="self-center text-xs text-[var(--color-on-surface-muted)]" role="status">Preparing download…</span>
                 </div>
             </div>
         </div>
@@ -285,8 +286,6 @@
                         <dt class="report-metric-label mt-3">Abandoned Rate</dt>
                         <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.abandonedRate, dashboard.overview.totalCalls)"></dd>
                         <dd class="text-xs text-[var(--color-on-surface-muted)]">Abandoned dispositions / all calls</dd>
-                        <dt class="report-metric-label mt-3">Sales Dispositions</dt>
-                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="reportCount(leadReport.sales_calls)"></dd>
                     </div>
                     <div class="min-w-0 border-b border-[var(--color-border)] p-4 sm:border-b-0 sm:border-r sm:p-5">
                         <dt class="report-metric-label">Calls per Agent</dt>
@@ -296,9 +295,17 @@
                         <dt class="report-metric-label">Average Talk Time</dt>
                         <dd class="mt-2 truncate text-xl font-bold text-[var(--color-on-surface)] tabular-nums" x-text="formatDuration(dashboard.overview.averageTalkTimeSeconds)"></dd>
                     </div>
-                    <div class="min-w-0 p-4 sm:p-5">
+                    <div class="min-w-0 border-r border-[var(--color-border)] p-4 sm:p-5">
                         <dt class="report-metric-label">Agents With Activity</dt>
                         <dd class="mt-2 text-2xl font-bold text-[var(--color-on-surface)] tabular-nums" x-text="formatNumber(dashboard.overview.agentsWithActivity)"></dd>
+                    </div>
+                    <div class="min-w-0 p-4 sm:p-5">
+                        <dt class="report-metric-label">Sales Dispositions</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="reportCount(leadReport.sales_calls)"></dd>
+                        <dt class="report-metric-label mt-3">Sales % of Call Attempts</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.salesPerAttemptRate, dashboard.overview.totalCalls)"></dd>
+                        <dt class="report-metric-label mt-3">Sales % of Answered Calls</dt>
+                        <dd class="mt-1 text-lg font-bold tabular-nums" x-text="outcomeRate(dashboard.overview.salesPerAnswerRate, dashboard.overview.answeredCalls)"></dd>
                     </div>
                 </dl>
             </div>
@@ -420,20 +427,29 @@
             </div>
             <div class="chart-container report-panel report-chart-panel">
                 <p class="chart-title">Talk Time Balance</p>
-                <div class="report-inline-metrics">
+                <dl class="report-inline-metrics report-inline-metrics--two">
+                    @foreach ([
+                        'Total Talk Time' => 'totalTalkTime',
+                        'Average Talk Time per Call' => 'avgTalkTime',
+                        'Total Wait Time' => 'totalWaitTime',
+                        'Average Wait Time per Call' => 'avgWaitTime',
+                        'Total Pause Time' => 'totalPauseTime',
+                        'Average Pause Time per Event' => 'avgPauseTime',
+                    ] as $label => $metric)
+                        <div class="report-inline-metric">
+                            <dt class="report-metric-label">{{ $label }}</dt>
+                            <dd class="mt-1 text-lg font-semibold tabular-nums text-[var(--color-on-surface)]" x-text="dashboard.agents.summary.{{ $metric }}"></dd>
+                        </div>
+                    @endforeach
                     <div class="report-inline-metric">
-                        <p class="report-metric-label">Total Talk</p>
-                        <p class="mt-2 text-lg font-semibold text-[var(--color-on-surface)]" x-text="dashboard.agents.summary.totalTalkTime"></p>
+                        <dt class="report-metric-label">Total Agent Calls</dt>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums text-[var(--color-on-surface)]" x-text="reportCount(dashboard.agents.summary.totalCalls)"></dd>
                     </div>
                     <div class="report-inline-metric">
-                        <p class="report-metric-label">Average Talk Time per Call</p>
-                        <p class="mt-2 text-lg font-semibold text-[var(--color-on-surface)]" x-text="dashboard.agents.summary.avgTalkTime"></p>
+                        <dt class="report-metric-label">Average Calls per Agent</dt>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums text-[var(--color-on-surface)]" x-text="reportCount(dashboard.agents.summary.callsPerAgent)"></dd>
                     </div>
-                    <div class="report-inline-metric">
-                        <p class="report-metric-label">Total Pause</p>
-                        <p class="mt-2 text-lg font-semibold text-[var(--color-on-surface)]" x-text="dashboard.agents.summary.totalPauseTime"></p>
-                    </div>
-                </div>
+                </dl>
             </div>
         </div>
 
@@ -441,19 +457,21 @@
             <div class="px-5 py-4 border-b border-[var(--color-border)] flex items-center justify-between gap-3">
                 <div>
                     <h4 class="report-section-title">Agent Performance Table</h4>
-                    <p class="text-xs text-[var(--color-on-surface-dim)] mt-0.5">Sorted by calls in the selected range.</p>
+                    <p class="text-xs text-[var(--color-on-surface-dim)] mt-0.5">Sorted by calls. Wait averages are per call. Pause averages are per pause event.</p>
                 </div>
                 <span class="text-xs text-[var(--color-on-surface-dim)]" x-text="dashboard.agents.rows.length + (dashboard.agents.rows.length === 1 ? ' agent' : ' agents')"></span>
             </div>
-            <div class="md-table-wrap">
-                <x-table.index caption="Agent Performance Table">
+            <x-table.index caption="Agent Performance Table">
                     <x-table.head :columns="[
                         ['label' => 'Agent'],
                         ['label' => 'Group'],
                         ['label' => 'Calls', 'align' => 'right'],
-                        ['label' => 'Talk Time', 'align' => 'right'],
+                        ['label' => 'Total Talk Time', 'align' => 'right'],
                         ['label' => 'Average Talk Time', 'align' => 'right'],
-                        ['label' => 'Wait Time', 'align' => 'right'],
+                        ['label' => 'Total Wait Time', 'align' => 'right'],
+                        ['label' => 'Average Wait Time', 'align' => 'right'],
+                        ['label' => 'Total Pause Time', 'align' => 'right'],
+                        ['label' => 'Average Pause Time', 'align' => 'right'],
                         ['label' => 'Pause %', 'align' => 'right'],
                     ]" />
                     <tbody>
@@ -468,15 +486,29 @@
                                 <td class="text-right tabular-nums" x-text="row.total_talk_time"></td>
                                 <td class="text-right tabular-nums" x-text="row.avg_talk_time"></td>
                                 <td class="text-right tabular-nums" x-text="row.total_wait_time"></td>
+                                <td class="text-right tabular-nums" x-text="row.avg_wait_time"></td>
+                                <td class="text-right tabular-nums" x-text="row.total_pause_time"></td>
+                                <td class="text-right tabular-nums" x-text="row.avg_pause_time"></td>
                                 <td class="text-right tabular-nums" x-text="row.pause_pct"></td>
                             </tr>
                         </template>
                         <tr x-show="!dashboard.agents.rows.length">
-                            <td colspan="7" class="table-empty py-8 text-center text-sm text-[var(--color-on-surface-dim)]">No agent rows were returned for this scope.</td>
+                            <td colspan="10" class="table-empty py-8 text-center text-sm text-[var(--color-on-surface-dim)]">No agent rows were returned for this scope.</td>
                         </tr>
                     </tbody>
-                </x-table.index>
-            </div>
+                    <tfoot x-show="dashboard.agents.rows.length" class="border-t border-[var(--color-border)] bg-[var(--color-surface-2)] font-semibold">
+                        <tr>
+                            <th scope="row" colspan="2" class="text-left" x-text="'Total · ' + reportCount(dashboard.agents.summary.agentCount) + (dashboard.agents.summary.agentCount === 1 ? ' agent' : ' agents')"></th>
+                            <td class="text-right tabular-nums" x-text="reportCount(dashboard.agents.summary.totalCalls)"></td>
+                            <td class="text-right tabular-nums" x-text="dashboard.agents.summary.totalTalkTime"></td>
+                            <td></td>
+                            <td class="text-right tabular-nums" x-text="dashboard.agents.summary.totalWaitTime"></td>
+                            <td></td>
+                            <td class="text-right tabular-nums" x-text="dashboard.agents.summary.totalPauseTime"></td>
+                            <td colspan="2"></td>
+                        </tr>
+                    </tfoot>
+            </x-table.index>
         </div>
     </section>
 
@@ -598,7 +630,7 @@
     </div>
 
     @if(auth()->user()?->isAdmin())
-    <details class="report-debug-panel">
+    <details class="report-debug-panel" data-html2canvas-ignore>
         <summary class="cursor-pointer list-none flex items-center justify-between gap-3">
             <div>
                 <h3 class="report-section-title">Debug and Raw VICIdial Output</h3>
@@ -1062,6 +1094,8 @@ window.telephonyReports = function () {
                 answerRate: summary.answer_rate,
                 contactRate: summary.contact_rate,
                 abandonedRate: summary.abandoned_rate,
+                salesPerAttemptRate: summary.sales_per_attempt_rate,
+                salesPerAnswerRate: summary.sales_per_answer_rate,
                 averageTalkTimeSeconds: summary.average_talk_time_seconds ?? null,
                 agentsWithActivity: summary.agents_with_activity,
                 callsPerAgent: summary.calls_per_agent,
@@ -1102,16 +1136,23 @@ window.telephonyReports = function () {
                     total_talk_time: this.formatDuration(row.total_talk_time_seconds),
                     avg_talk_time: this.formatDuration(row.avg_talk_time_seconds),
                     total_wait_time: this.formatDuration(row.total_wait_time_seconds),
-                    pause_pct: row.pause_pct === null ? 'N/A' : String(row.pause_pct) + '%',
+                    avg_wait_time: this.formatDuration(row.avg_wait_time_seconds),
+                    total_pause_time: this.formatDuration(row.total_pause_time_seconds ?? row.pause_time_seconds),
+                    avg_pause_time: this.formatDuration(row.avg_pause_time_seconds),
+                    pause_pct: row.pause_pct == null ? 'N/A' : String(row.pause_pct) + '%',
                 })),
                 callsLabels: agents.slice(0, 10).map((row) => row.full_name || row.user),
                 callsValues: agents.slice(0, 10).map((row) => row.calls ?? null),
                 summary: {
-                    agentCount: summary.agents_with_activity,
+                    agentCount: data.agent_summary?.agents_with_activity,
                     totalCalls: data.agent_summary?.total_calls,
+                    callsPerAgent: data.agent_summary?.calls_per_agent,
                     totalTalkTime: this.formatDuration(data.agent_summary?.total_talk_time_seconds),
+                    totalWaitTime: this.formatDuration(data.agent_summary?.total_wait_time_seconds),
+                    avgWaitTime: this.formatDuration(data.agent_summary?.average_wait_time_seconds),
                     totalPauseTime: this.formatDuration(data.agent_summary?.total_pause_time_seconds),
-                    avgTalkTime: this.formatDuration(summary.average_talk_time_seconds),
+                    avgPauseTime: this.formatDuration(data.agent_summary?.average_pause_time_seconds),
+                    avgTalkTime: this.formatDuration(data.agent_summary?.average_talk_time_seconds),
                     topAgent: agents[0]?.full_name || agents[0]?.user || 'N/A',
                 },
             };
@@ -1487,11 +1528,18 @@ window.telephonyReports = function () {
             const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
             const textColor = isDark ? '#a1a1aa' : '#52525b';
             const gridColor = isDark ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.05)';
+            const chartOptions = {
+                height: 280,
+                toolbar: { show: false },
+                background: 'transparent',
+                fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+                animations: { enabled: false },
+            };
 
             if (statusHourlyEl && this.dashboard.status.hourlyLabels.length) {
                 const chart = new ApexCharts(statusHourlyEl, {
                     series: [{ name: 'Calls', data: this.dashboard.status.hourlyValues }],
-                    chart: { type: 'area', height: 280, toolbar: { show: false }, background: 'transparent', fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
+                    chart: { ...chartOptions, type: 'area' },
                     colors: ['#e91e8c'],
                     fill: { type: 'gradient', gradient: { opacityFrom: 0.32, opacityTo: 0.05 } },
                     stroke: { curve: 'smooth', width: 2 },
@@ -1509,7 +1557,7 @@ window.telephonyReports = function () {
             if (statusMixEl && this.dashboard.status.statusLabels.length) {
                 const chart = new ApexCharts(statusMixEl, {
                     series: this.dashboard.status.statusValues,
-                    chart: { type: 'donut', height: 280, toolbar: { show: false }, background: 'transparent', fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
+                    chart: { ...chartOptions, type: 'donut' },
                     labels: this.dashboard.status.statusLabels,
                     colors: ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6'],
                     dataLabels: { enabled: false },
@@ -1531,7 +1579,7 @@ window.telephonyReports = function () {
             if (agentCallsEl && this.dashboard.agents.callsLabels.length) {
                 const chart = new ApexCharts(agentCallsEl, {
                     series: [{ name: 'Calls', data: this.dashboard.agents.callsValues }],
-                    chart: { type: 'bar', height: 280, toolbar: { show: false }, background: 'transparent', fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
+                    chart: { ...chartOptions, type: 'bar' },
                     colors: ['#3b82f6'],
                     plotOptions: { bar: { horizontal: true, borderRadius: 5, barHeight: '55%' } },
                     xaxis: { categories: this.dashboard.agents.callsLabels, labels: { style: { colors: textColor, fontSize: '11px' } } },
@@ -1548,7 +1596,7 @@ window.telephonyReports = function () {
             if (dispoEl && this.dashboard.dispo.labels.length) {
                 const chart = new ApexCharts(dispoEl, {
                     series: [{ name: 'Calls', data: this.dashboard.dispo.values }],
-                    chart: { type: 'bar', height: 280, toolbar: { show: false }, background: 'transparent', fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
+                    chart: { ...chartOptions, type: 'bar' },
                     labels: this.dashboard.dispo.labels,
                     colors: ['#3b82f6'],
                     plotOptions: { bar: { horizontal: true, borderRadius: 5, barHeight: '60%' } },

@@ -22,7 +22,7 @@
 
     <div class="mt-4 space-y-2">
         <template x-for="list in (leadReport.inventory?.lists || []).filter(list => list.enabled)" :key="list.id">
-            <details class="rounded-lg border border-[var(--color-border)] p-3">
+            <details class="rounded-lg border border-[var(--color-border)] p-3" data-report-export-expand>
                 <summary class="cursor-pointer">
                     <span class="font-semibold" x-text="list.id + ' · ' + (list.name || 'Unnamed List')"></span>
                     <span class="text-sm text-[var(--color-on-surface-muted)]" x-text="list.campaign"></span>

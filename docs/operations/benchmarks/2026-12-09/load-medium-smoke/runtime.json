@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "task": "load",
+  "scale": "medium",
+  "rowsPerTable": 10000,
+  "profile": "smoke",
+  "operatingSystem": "win32",
+  "kernel": "10.0.26100",
+  "logicalCpus": 4,
+  "cpuModel": "Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz",
+  "hostMemoryBytes": 8467861504,
+  "node": "v24.11.1",
+  "database": "sqlite-file",
+  "server": "php-cli-single-worker",
+  "php": "8.5.6",
+  "commit": "cdb62f2f84c52157fa2b241115b4ace9730cfb1c",
+  "hostCpuPercent": 92.9
+}

@@ -195,7 +195,11 @@ class HistoricalTelephonyReportService
                 'total_calls' => null,
                 'average_talk_time_seconds' => null,
                 'total_talk_time_seconds' => null,
+                'total_wait_time_seconds' => null,
                 'total_pause_time_seconds' => null,
+                'average_wait_time_seconds' => null,
+                'average_pause_time_seconds' => null,
+                'calls_per_agent' => null,
             ],
             'time_distribution' => [
                 'talk_seconds' => null,
@@ -668,7 +672,11 @@ class HistoricalTelephonyReportService
                 'total_calls' => null,
                 'average_talk_time_seconds' => null,
                 'total_talk_time_seconds' => null,
+                'total_wait_time_seconds' => null,
                 'total_pause_time_seconds' => null,
+                'average_wait_time_seconds' => null,
+                'average_pause_time_seconds' => null,
+                'calls_per_agent' => null,
             ],
             'time_distribution' => [
                 'talk_seconds' => null,
@@ -696,12 +704,9 @@ class HistoricalTelephonyReportService
             return [...$empty, 'state' => 'unsupported'];
         }
         $agents = [];
-        $totalTalk = 0;
-        $totalPause = 0;
+        $timing = [];
         $totalReady = 0;
         $totalOther = 0;
-        $hasTalk = false;
-        $hasPause = false;
         $hasReady = false;
         $hasOther = false;
         $parseFailures = 0;
@@ -734,7 +739,21 @@ class HistoricalTelephonyReportService
             $talk = $this->seconds($talkRaw);
             $avgTalk = $this->seconds($this->firstValue($data, ['avg_talk_time', 'average_talk_time']));
             $talk = $talk ?? ($avgTalk !== null ? $avgTalk * $calls : null);
-            $pause = $this->seconds($this->firstValue($data, ['pause_time', 'total_pause_time']));
+            $wait = $this->seconds($this->firstValue($data, ['total_wait_time', 'wait_time', 'wait_seconds']));
+            $avgWait = $this->seconds($this->firstValue($data, ['avg_wait_time', 'average_wait_time']));
+            $pause = $this->seconds($this->firstValue($data, ['total_pause_time', 'pause_time', 'pause_seconds']));
+            $pauseCount = $this->callCount($this->firstValue($data, ['pause_count', 'pause_events', 'total_pauses', 'pauses']));
+            $avgPause = $this->seconds($this->firstValue($data, [
+                'avg_pause_time_per_event', 'average_pause_time_per_event', 'avg_pause_event_duration', 'average_pause_event_duration',
+            ]));
+            $timing[$agentKey][] = [
+                'talk' => $talk,
+                'wait' => $wait,
+                'wait_for_average' => $wait ?? ($calls === 0 ? 0 : ($avgWait !== null ? $avgWait * $calls : null)),
+                'pause' => $pause,
+                'pause_count' => $pauseCount,
+                'avg_pause' => $avgPause,
+            ];
             $ready = $this->seconds($this->firstValue($data, ['ready_time', 'total_ready_time', 'available_time', 'ready_seconds']));
             $other = $this->seconds($this->firstValue($data, ['other_time', 'total_other_time', 'other_seconds']));
             $hasReadyField = $this->hasAnyKey($data, ['ready_time', 'total_ready_time', 'available_time', 'ready_seconds']);
@@ -759,9 +778,6 @@ class HistoricalTelephonyReportService
                     'calls' => 0,
                     'answered' => null,
                     'contacted' => null,
-                    'total_talk_time_seconds' => 0,
-                    'total_wait_time_seconds' => 0,
-                    'pause_time_seconds' => 0,
                     'pause_pct' => null,
                     'campaigns' => [],
                 ];
@@ -770,17 +786,6 @@ class HistoricalTelephonyReportService
             $answered = $this->integer($this->firstValue($data, ['answered', 'answered_calls']));
             if ($answered !== null) {
                 $agents[$agentKey]['answered'] = ($agents[$agentKey]['answered'] ?? 0) + $answered;
-            }
-            $agents[$agentKey]['total_talk_time_seconds'] += $talk ?? 0;
-            $agents[$agentKey]['total_wait_time_seconds'] += $this->seconds($this->firstValue($data, ['total_wait_time', 'wait_time'])) ?? 0;
-            $agents[$agentKey]['pause_time_seconds'] += $pause ?? 0;
-            if ($talk !== null) {
-                $hasTalk = true;
-                $totalTalk += $talk;
-            }
-            if ($pause !== null) {
-                $hasPause = true;
-                $totalPause += $pause;
             }
             $agents[$agentKey]['pause_pct'] = $this->percent($this->firstValue($data, ['pause_pct', 'pause_percent']));
             if ($campaignCode !== '') {
@@ -796,17 +801,25 @@ class HistoricalTelephonyReportService
         if ($agents === []) {
             return [...$empty, 'state' => $parseFailures > 0 ? 'parse_failure' : 'empty'];
         }
-        foreach ($agents as &$agent) {
+        foreach ($agents as $agentKey => &$agent) {
             $agent['answer_rate'] = is_numeric($agent['answered']) && $agent['calls'] > 0
                 ? round(($agent['answered'] / $agent['calls']) * 100, 2)
                 : ($agent['calls'] === 0 && $agent['answered'] !== null ? 0 : null);
-            $agent['avg_talk_time_seconds'] = $agent['calls'] > 0 && $agent['total_talk_time_seconds'] > 0
-                ? round($agent['total_talk_time_seconds'] / $agent['calls'], 1)
-                : null;
+            $times = $this->agentTimeSummary($timing[$agentKey], $agent['calls']);
+            $agent['total_talk_time_seconds'] = $times['total_talk_time_seconds'];
+            $agent['total_wait_time_seconds'] = $times['total_wait_time_seconds'];
+            $agent['total_pause_time_seconds'] = $times['total_pause_time_seconds'];
+            $agent['pause_time_seconds'] = $times['total_pause_time_seconds'];
+            $agent['avg_talk_time_seconds'] = $times['average_talk_time_seconds'];
+            $agent['avg_wait_time_seconds'] = $times['average_wait_time_seconds'];
+            $agent['avg_pause_time_seconds'] = $times['average_pause_time_seconds'];
         }
         unset($agent);
         usort($agents, static fn (array $left, array $right): int => $right['calls'] <=> $left['calls']);
         $totalCalls = array_sum(array_column($agents, 'calls'));
+        $times = $this->agentTimeSummary(array_merge(...array_values($timing)), $totalCalls);
+        $totalTalk = $times['total_talk_time_seconds'];
+        $totalPause = $times['total_pause_time_seconds'];
         $state = $totalCalls === 0 ? 'confirmed_zero' : 'data';
 
         return [
@@ -816,23 +829,67 @@ class HistoricalTelephonyReportService
             'summary' => [
                 'agents_with_activity' => count($agents),
                 'total_calls' => $totalCalls,
-                'average_talk_time_seconds' => $totalCalls > 0 && $hasTalk ? round($totalTalk / $totalCalls, 1) : null,
-                'total_talk_time_seconds' => $hasTalk ? $totalTalk : null,
-                'total_pause_time_seconds' => $hasPause ? $totalPause : null,
+                'calls_per_agent' => round($totalCalls / count($agents), 2),
+                ...$times,
             ],
             'time_distribution' => [
-                'talk_seconds' => $hasTalk ? $totalTalk : null,
-                'pause_seconds' => $hasPause ? $totalPause : null,
+                'talk_seconds' => $totalTalk,
+                'pause_seconds' => $totalPause,
                 'ready_seconds' => $hasReady && $parseFailures === 0 ? $totalReady : null,
                 'other_seconds' => $hasOther && $parseFailures === 0 ? $totalOther : null,
                 'states' => [
-                    'talk_seconds' => $hasTalk ? 'data' : 'unsupported',
-                    'pause_seconds' => $hasPause ? 'data' : 'unsupported',
+                    'talk_seconds' => $totalTalk !== null ? 'data' : 'unsupported',
+                    'pause_seconds' => $totalPause !== null ? 'data' : 'unsupported',
                     'ready_seconds' => $hasReady && $parseFailures === 0 ? 'data' : ($hasReady ? 'parse_failure' : 'unsupported'),
                     'other_seconds' => $hasOther && $parseFailures === 0 ? 'data' : ($hasOther ? 'parse_failure' : 'unsupported'),
                 ],
             ],
         ];
+    }
+
+    private function agentTimeSummary(array $rows, int $calls): array
+    {
+        $sum = static function (string $field) use ($rows): ?int {
+            $values = array_column($rows, $field);
+
+            return in_array(null, $values, true) ? null : array_sum($values);
+        };
+        $talk = $sum('talk');
+        $waitForAverage = $sum('wait_for_average');
+
+        return [
+            'total_talk_time_seconds' => $talk,
+            'total_wait_time_seconds' => $sum('wait'),
+            'total_pause_time_seconds' => $sum('pause'),
+            'average_talk_time_seconds' => $calls > 0 && $talk !== null ? round($talk / $calls, 1) : null,
+            'average_wait_time_seconds' => $calls > 0 && $waitForAverage !== null ? round($waitForAverage / $calls, 1) : null,
+            'average_pause_time_seconds' => $this->averageAgentPause($rows),
+        ];
+    }
+
+    private function averageAgentPause(array $rows): ?float
+    {
+        $samples = array_values(array_filter($rows, static fn (array $row): bool => $row['pause_count'] !== 0));
+        if (count($samples) === 1 && $samples[0]['pause_count'] === null) {
+            return $samples[0]['avg_pause'];
+        }
+
+        $seconds = 0;
+        $events = 0;
+        foreach ($samples as $sample) {
+            $count = $sample['pause_count'];
+            if ($count === null) {
+                return null;
+            }
+            $duration = $sample['pause'] ?? ($sample['avg_pause'] !== null ? $sample['avg_pause'] * $count : null);
+            if ($duration === null) {
+                return null;
+            }
+            $seconds += $duration;
+            $events += $count;
+        }
+
+        return $events > 0 ? round($seconds / $events, 1) : null;
     }
 
     /**
