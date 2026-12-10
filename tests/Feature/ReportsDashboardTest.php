@@ -81,6 +81,7 @@ class ReportsDashboardTest extends TestCase
         $response->assertSee('Active Lists');
         $response->assertSee('Sales Dispositions');
         $response->assertSee('VICIdial Lead Lists');
+        $response->assertDontSee('VICIdial attempt counter × leads');
         $response->assertSee('Download PDF');
         $response->assertSee('Download JPG');
         $response->assertSee('Calls per Agent');

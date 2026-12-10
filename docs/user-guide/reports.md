@@ -33,7 +33,7 @@ Historical and Today use the same VICIdial sources. Today selects the current ca
 
 Disposition filters change the matching subtotal and disposition breakdowns. The full attempt count, answer count, hourly volume, Contact Rate, and Abandoned Rate use the full disposition population. The optional funnel uses configured disposition groups. Use the native VICIdial report for official figures while a campaign shows **Native VICIdial reconciliation pending**. [Reconciliation runbook](../operations/vicidial-report-reconciliation.md)
 
-In **Historical** and **Today**, the Lead Lists panel shows active lists across all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count, group, and VICIdial attempt counter for each disposition. A list reset that changes lead statuses can change their groups.
+In **Historical** and **Today**, the Lead Lists panel shows active lists across all mapped campaigns as of the displayed timestamp. Open a list to see the current lead count and group for each disposition. A list reset that changes lead statuses can change their groups.
 
 The **Agent Performance Table** totals the displayed agents, their calls, and their talk, wait, and pause durations. Wait averages are per call. Pause averages are per pause event and appear when VICIdial supplies enough information to calculate them. **Talk Time Balance** uses the same totals and divides agent calls by the number of agents in the table.
 

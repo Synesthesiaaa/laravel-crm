@@ -37,7 +37,6 @@
                                 <th scope="col" class="p-2">Disposition</th>
                                 <th scope="col" class="p-2 text-right">Total</th>
                                 <th scope="col" class="p-2">Lead group</th>
-                                <th scope="col" class="p-2">VICIdial attempt counter × leads</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -46,7 +45,6 @@
                                     <th scope="row" class="p-2 font-normal" x-text="status.code || 'Unspecified'"></th>
                                     <td class="p-2 text-right tabular-nums" x-text="reportCount(status.total)"></td>
                                     <td class="p-2" x-text="humanizeLabel(status.group)"></td>
-                                    <td class="p-2" x-text="status.attempts.map(bucket => (bucket.count === 100 ? '100+' : bucket.count) + ' × ' + formatNumber(bucket.leads)).join(', ')"></td>
                                 </tr>
                             </template>
                         </tbody>
