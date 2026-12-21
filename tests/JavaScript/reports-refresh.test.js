@@ -37,7 +37,7 @@ test('Today and Historical allow a response beyond the default five-second deadl
     }
 });
 
-test('Live uses the default deadline', async () => {
+test('Live allows time for the dialer APIs and rolling database query', async () => {
     let received;
     const state = report('live', async (_endpoint, options) => {
         received = options;
@@ -47,7 +47,7 @@ test('Live uses the default deadline', async () => {
     await state.refreshAll();
 
     assert.ok(received);
-    assert.equal(received.timeout, undefined);
+    assert.equal(received.timeout, 15000);
 });
 
 test('a timeout explains how to retry and keeps the current historical snapshot', async () => {

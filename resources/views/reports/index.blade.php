@@ -160,7 +160,7 @@
                 <p class="text-xs text-[var(--color-on-surface-dim)]" x-text="realtime.scopeLabel"></p>
             </div>
             <p class="text-xs text-[var(--color-on-surface-dim)]" role="status" aria-live="polite">
-                <span x-text="realtime.lastUpdated ? 'Updated ' + realtime.lastUpdated : 'Waiting for first refresh'">Waiting for first refresh</span>
+                <span x-text="realtime.lastUpdated ? 'Updated ' + realtime.lastUpdated : (realtime.status === 'unavailable' ? 'Update unavailable' : 'Waiting for first refresh')">Waiting for first refresh</span>
             </p>
         </div>
 
@@ -204,14 +204,14 @@
                         </li>
                     </template>
                 </ul>
-                <p class="text-xs text-[var(--color-on-surface-dim)]" x-show="realtime.staleMessage" x-text="realtime.staleMessage"></p>
+                <p class="text-xs text-[var(--color-on-surface-dim)]" x-show="realtime.staleMessage && realtime.staleMessage !== dashboard.availability.message" x-text="realtime.staleMessage"></p>
             </div>
         </div>
 
         <div class="report-panel report-outcomes-panel">
             <div class="flex items-center justify-between gap-3 mb-3">
                 <div>
-                    <h4 class="report-section-title">Recent Completed Outcomes</h4>
+                    <h4 class="report-section-title">Recent Call Outcomes</h4>
                     <p class="text-xs text-[var(--color-on-surface-dim)]" x-text="realtime.rollingScope"></p>
                 </div>
                 <span class="text-xs text-[var(--color-on-surface-dim)]" x-text="realtime.dispositions.length + ' dispositions'"></span>
@@ -221,7 +221,7 @@
                     <span class="badge badge-pending"><span x-text="item.code"></span>: <span x-text="item.count"></span></span>
                 </template>
             </div>
-            <p class="text-sm text-[var(--color-on-surface-dim)]" x-show="!realtime.dispositions.length">No completed dispositions were returned for this window.</p>
+            <p class="text-sm text-[var(--color-on-surface-dim)]" x-show="realtime.rollingAvailable && !realtime.dispositions.length">No call outcomes in this window.</p>
         </div>
     </section>
 
@@ -800,6 +800,7 @@ window.telephonyReports = function () {
             status: 'unavailable',
             scopeLabel: 'Rolling operational window',
             rollingScope: 'Rolling metrics unavailable',
+            rollingAvailable: false,
             lastUpdated: '',
             staleMessage: '',
             cards: [],
@@ -906,7 +907,7 @@ window.telephonyReports = function () {
                     },
                     signal: controller.signal,
                     // Historical reports can read a comparison period after the current snapshot.
-                    timeout: this.mode === 'live' ? undefined : 30_000,
+                    timeout: this.mode === 'live' ? 15_000 : 30_000,
                 });
                 if (controller.signal.aborted || key !== this.reportRequestKey()) {
                     return;
@@ -975,6 +976,7 @@ window.telephonyReports = function () {
                 cards: [],
                 sources: [],
                 dispositions: [],
+                rollingAvailable: false,
             };
             this.startPolling();
             this.refreshAll();
@@ -1012,22 +1014,26 @@ window.telephonyReports = function () {
                 return;
             }
             const numberOrDash = (value) => value === null || value === undefined ? 'N/A' : this.formatNumber(value);
+            const rollingScope = this.cleanReportText(rolling.label || 'Rolling Window');
+            const rollingAvailable = rolling.available === true;
+            const attemptsLabel = rolling.calls_initiated === 1 ? 'attempt' : 'attempts';
             const cards = [
-                { key: 'live-calls', label: 'Live Calls', value: numberOrDash(metrics.live_calls), scope: 'Current snapshot' },
-                { key: 'active-agents', label: 'Active Agents', value: numberOrDash(metrics.active_agents), scope: 'Current snapshot' },
+                { key: 'live-calls', label: 'Agents in Calls', value: numberOrDash(metrics.live_calls), scope: 'Current snapshot' },
+                { key: 'active-agents', label: 'Logged-in Agents', value: numberOrDash(metrics.active_agents), scope: 'Current snapshot' },
                 { key: 'available', label: 'Available Agents', value: numberOrDash(metrics.available_agents), scope: 'Current snapshot' },
                 { key: 'waiting', label: 'Waiting Calls', value: numberOrDash(metrics.calls_waiting), scope: 'Current snapshot' },
-                { key: 'rolling-answered', label: 'Answered', value: numberOrDash(rolling.answered), scope: this.cleanReportText(rolling.label || 'Rolling Window') },
-                { key: 'rolling-rate', label: 'Answer Rate', value: this.formatPercent(rolling.answer_rate), scope: this.cleanReportText(rolling.label || 'Rolling Window') },
+                { key: 'rolling-answered', label: 'Answered Calls', value: numberOrDash(rolling.answered), scope: rollingAvailable ? this.formatNumber(rolling.calls_initiated) + ' ' + attemptsLabel : rollingScope },
+                { key: 'rolling-rate', label: 'Answer Rate', value: rolling.answer_rate == null ? 'N/A' : this.formatPercent(rolling.answer_rate), scope: rollingScope },
             ];
             this.realtime = {
                 mode: this.mode,
                 snapshotKey: realtimeSnapshotKey,
                 status: normalizedStatus,
                 scopeLabel: this.cleanReportText(data.time_scope?.label || rolling.label || 'Rolling Operational Window'),
-                rollingScope: this.cleanReportText(rolling.label || 'Rolling Metrics Unavailable'),
-                lastUpdated: data.freshness?.last_success_at ? new Date(data.freshness.last_success_at).toLocaleTimeString() : new Date().toLocaleTimeString(),
-                staleMessage: data.freshness?.status === 'stale' ? 'Live data is stale. Retry to request a fresh snapshot.' : (data.availability?.message || ''),
+                rollingScope: rollingAvailable ? 'VICIdial · ' + rollingScope : 'VICIdial call data unavailable',
+                rollingAvailable,
+                lastUpdated: data.freshness?.last_success_at ? new Date(data.freshness.last_success_at).toLocaleTimeString() : '',
+                staleMessage: data.freshness?.status === 'stale' ? 'Live data is stale. Retry to request a fresh snapshot.' : '',
                 cards,
                 sources: Object.entries(data.sources || {}).map(([key, source]) => ({ key, label: this.humanizeLabel(key), status: source.status || 'unavailable' })),
                 dispositions: Object.entries(rolling.dispositions || {}).map(([code, count]) => ({ code, count: this.formatNumber(count) })),
@@ -1623,7 +1629,7 @@ window.telephonyReports = function () {
 
             const labels = this.liveHistory.map((point) => point.label);
             const series = [
-                { name: 'Live calls', data: this.liveHistory.map((point) => point.active) },
+                { name: 'Agents in calls', data: this.liveHistory.map((point) => point.active) },
                 { name: 'Waiting calls', data: this.liveHistory.map((point) => point.waiting) },
             ];
             if (this.liveChart) {

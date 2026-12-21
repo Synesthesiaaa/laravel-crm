@@ -293,6 +293,7 @@ class SupervisorOperationalService
                 'callsByHour' => $callsByHour,
                 'callSource' => $remoteCallStats !== null ? 'vicidial' : 'crm',
                 'realtimeSource' => $remoteSnapshot['realtime_source'],
+                'vicidialRealtime' => $remoteRealtimeStats,
                 'performanceSource' => $remoteSnapshot['performance_source'],
                 'queue' => $queue,
                 'updatedAt' => now()->toIso8601String(),
@@ -633,7 +634,8 @@ class SupervisorOperationalService
     {
         $table = $this->parseRemoteTable($result);
         $empty = ['available' => false, 'agents' => [], 'user_groups' => [], 'stats' => null];
-        if ($table === null || ! $this->remoteTableHasAnyHeader($table, ['user', 'agent_user', 'username'])) {
+        if ($table === null || ! $this->remoteTableHasAnyHeader($table, ['user', 'agent_user', 'username'])
+            || ! $this->remoteTableHasAnyHeader($table, ['status', 'agent_status', 'state'])) {
             return $empty;
         }
         $candidatesByViciUser = $candidates->keyBy(
@@ -643,11 +645,6 @@ class SupervisorOperationalService
         $userGroups = [];
         $seenViciUsers = [];
         $stats = ['agents_online' => 0, 'agents_available' => 0, 'agents_in_calls' => 0, 'agents_paused' => 0];
-        $hasQueueCount = $this->remoteTableHasAnyHeader($table, ['queue_count', 'calls_waiting', 'queue']);
-        if ($hasQueueCount) {
-            $stats['calls_waiting'] = 0;
-        }
-
         foreach ($table['rows'] as $row) {
             if (! $this->rowMatchesAllowedCampaign($row, $allowedCampaignCodes)) {
                 continue;
@@ -674,8 +671,8 @@ class SupervisorOperationalService
                     $remoteAgents[$user->id]['calls_today'] = ($remoteAgents[$user->id]['calls_today'] ?? 0) + ($this->nonNegativeInteger(
                         $this->remoteRowValue($row, ['calls_today', 'calls', 'total_calls']),
                     ) ?? 0);
-                    if ($hasQueueCount) {
-                        $stats['calls_waiting'] = max($stats['calls_waiting'], $queueCount ?? 0);
+                    if ($queueCount !== null) {
+                        $stats['calls_waiting'] = max($stats['calls_waiting'] ?? 0, $queueCount);
                     }
                     $existingState = AgentOperationalState::from($remoteAgents[$user->id]['state']);
                     if ($this->statePriority($state) > $this->statePriority($existingState)) {
@@ -703,8 +700,8 @@ class SupervisorOperationalService
             } elseif ($state === AgentOperationalState::Paused) {
                 $stats['agents_paused']++;
             }
-            if ($hasQueueCount) {
-                $stats['calls_waiting'] = max($stats['calls_waiting'], $queueCount ?? 0);
+            if ($queueCount !== null) {
+                $stats['calls_waiting'] = max($stats['calls_waiting'] ?? 0, $queueCount);
             }
             $user = $candidatesByViciUser->get($viciUser);
             if (! $user) {
@@ -721,6 +718,10 @@ class SupervisorOperationalService
                 'state_duration_seconds' => $this->parseRemoteSeconds($this->remoteRowValue($row, ['status_seconds', 'state_duration', 'pause_seconds', 'duration'])),
                 'current_call' => $this->remoteCurrentCall($row, $state),
             ];
+        }
+
+        if ($seenViciUsers === []) {
+            return $empty;
         }
 
         $this->addOperationalFields($stats, $table, $allowedCampaignCodes);

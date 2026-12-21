@@ -94,7 +94,8 @@ class ReportingService
     {
         $scope = $this->scopeResolver->resolve($campaign);
         $server = $scope->server;
-        $campaigns = implode('-', $scope->liveCampaignCodes());
+        $campaignCodes = $scope->liveCampaignCodes();
+        $campaigns = implode('-', $campaignCodes);
         if ($server === null || $campaigns === '') {
             $failure = OperationResult::failure(
                 "No permitted VICIdial campaigns are mapped to CRM campaign '{$campaign}'.",
@@ -113,7 +114,7 @@ class ReportingService
             'logged_agents' => [
                 'function' => 'logged_in_agents',
                 'params' => [
-                    'campaigns' => $campaigns,
+                    'campaigns' => implode('|', $campaignCodes),
                     'show_sub_status' => 'YES',
                     'stage' => 'pipe',
                     'header' => 'YES',

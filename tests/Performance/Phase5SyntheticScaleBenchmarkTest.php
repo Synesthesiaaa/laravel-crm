@@ -16,6 +16,7 @@ use App\Services\EmailCampaignSnapshotAuthenticator;
 use App\Services\Telephony\HistoricalCallRecord;
 use App\Services\Telephony\RealtimeTelephonyReportService;
 use App\Services\Telephony\SupervisorOperationalService;
+use App\Services\Telephony\VicidialRollingCallReportService;
 use App\Services\Telephony\VicidialHistoricalCallProvider;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
@@ -107,7 +108,7 @@ final class Phase5SyntheticScaleBenchmarkTest extends TestCase
         $legacy = $this->measure(fn (): array => $this->legacyRolling($from, $now));
         $optimized = $this->measure(function () use ($from, $now): array {
             config(['vicidial.supervisor.rolling_chunk_size' => 500]);
-            $service = new class($this->mock(SupervisorOperationalService::class)) extends RealtimeTelephonyReportService
+            $service = new class($this->mock(SupervisorOperationalService::class), app(VicidialRollingCallReportService::class)) extends RealtimeTelephonyReportService
             {
                 public function roll(Carbon $from, Carbon $until): array
                 {

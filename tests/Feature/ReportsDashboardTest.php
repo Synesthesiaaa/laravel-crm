@@ -9,8 +9,10 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use App\Models\VicidialServer;
 use App\Services\Telephony\ReportDispositionSettingsService;
+use App\Services\Telephony\VicidialHistoricalCallProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -442,6 +444,94 @@ class ReportsDashboardTest extends TestCase
         Http::assertNotSent(fn ($request): bool => isset($request->data()['statuses']));
     }
 
+    public function test_live_uses_scoped_dialer_records_and_the_native_agent_feed(): void
+    {
+        config(['vicidial.report_timezone' => 'Asia/Manila']);
+        $this->travelTo(Carbon::parse('2026-08-26T16:05:00Z'));
+
+        $campaign = Campaign::factory()->create(['code' => 'report-campaign']);
+        $server = VicidialServer::factory()->create([
+            'campaign_code' => $campaign->code,
+            'api_url' => 'https://reports.example/agc/api.php',
+            'api_user' => 'report-user',
+            'api_pass' => 'report-pass',
+        ]);
+        $this->mapCampaign($campaign, $server, 'CAMP_A', 'CAMP_B');
+        config(['vicidial.report_agent_not_available_codes.'.$server->id => ['CAMP_A' => ['DROP'], 'CAMP_B' => ['DROP']]]);
+        app(\App\Services\CampaignService::class)->clearCampaignsCache();
+
+        $dialer = DB::build(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+        foreach (['vicidial_log', 'vicidial_closer_log'] as $table) {
+            $dialer->statement("CREATE TABLE {$table} (campaign_id TEXT, status TEXT, call_date TEXT)");
+        }
+        $dialer->statement('CREATE TABLE vicidial_statuses (status TEXT, human_answered TEXT)');
+        $dialer->statement('CREATE TABLE vicidial_campaign_statuses (campaign_id TEXT, status TEXT, human_answered TEXT)');
+        $dialer->table('vicidial_statuses')->insert([
+            ['status' => 'SALE', 'human_answered' => 'Y'],
+            ['status' => 'DROP', 'human_answered' => 'N'],
+        ]);
+        $dialer->table('vicidial_campaign_statuses')->insert(['campaign_id' => 'CAMP_B', 'status' => 'DROP', 'human_answered' => 'Y']);
+        $dialer->table('vicidial_log')->insert([
+            ['campaign_id' => 'CAMP_A', 'status' => 'SALE', 'call_date' => '2026-08-26 23:50:00'],
+            ['campaign_id' => 'CAMP_A', 'status' => 'DROP', 'call_date' => '2026-08-27 00:02:00'],
+            ['campaign_id' => 'CAMP_A', 'status' => 'SALE', 'call_date' => '2026-08-26 23:49:59'],
+            ['campaign_id' => 'CAMP_B', 'status' => 'SALE', 'call_date' => '2026-08-27 00:05:00'],
+            ['campaign_id' => 'UNMAPPED', 'status' => 'SALE', 'call_date' => '2026-08-27 00:02:00'],
+        ]);
+        $dialer->table('vicidial_closer_log')->insert(['campaign_id' => 'CAMP_B', 'status' => 'DROP', 'call_date' => '2026-08-27 00:04:00']);
+        $this->mock(VicidialHistoricalCallProvider::class)->shouldReceive('withConnection')
+            ->withArgs(fn (VicidialServer $selected, callable $read) => $selected->is($server))
+            ->andReturnUsing(fn (VicidialServer $selected, callable $read) => $read($dialer));
+
+        $agentFeedAvailable = true;
+        Http::fake(function ($request) use (&$agentFeedAvailable) {
+            return match ($request->data()['function'] ?? null) {
+                'logged_in_agents' => $agentFeedAvailable && $request->data()['campaigns'] === 'CAMP_A|CAMP_B'
+                    ? Http::response("user|status|campaign|calls_waiting\n1001|INCALL|CAMP_A|0\n1002|READY|CAMP_B|0", 200)
+                    : Http::response('ERROR: logged_in_agents NO LOGGED IN AGENTS: 9999|', 200),
+                'agent_stats_export' => Http::response("user|calls\n", 200),
+                'call_status_stats' => Http::response("CAMP_A|9|4|23-9|SALE-9\nCAMP_B|0|0||", 200),
+                default => Http::response('', 200),
+            };
+        });
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_TEAM_LEADER]))
+            ->withSession(['campaign' => $campaign->code]);
+        $url = route('api.reports.live', ['campaign' => $campaign->code]);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.availability.status', 'live')
+            ->assertJsonPath('data.metrics.active_agents', 2)
+            ->assertJsonPath('data.metrics.available_agents', 1)
+            ->assertJsonPath('data.metrics.live_calls', 1)
+            ->assertJsonPath('data.rolling.source', 'vicidial')
+            ->assertJsonPath('data.rolling.calls_initiated', 3)
+            ->assertJsonPath('data.rolling.answered', 2)
+            ->assertJsonPath('data.rolling.answer_rate', 66.67)
+            ->assertJsonPath('data.rolling.abandoned', 2)
+            ->assertJsonPath('data.rolling.dispositions', ['DROP' => 2, 'SALE' => 1])
+            ->assertJsonPath('data.time_scope.start', '2026-08-26T23:50:00+08:00')
+            ->assertJsonPath('data.time_scope.end', '2026-08-27T00:05:00+08:00')
+            ->assertJsonPath('data.today.total_calls', 9);
+        Http::assertSent(fn ($request) => ($request->data()['function'] ?? null) === 'call_status_stats'
+            && ($request->data()['campaigns'] ?? null) === 'CAMP_A-CAMP_B');
+
+        $agentFeedAvailable = false;
+        $dialer->table('vicidial_log')->where('status', 'DROP')->update(['status' => 'UNCLASSIFIED']);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.availability.status', 'degraded')
+            ->assertJsonPath('data.metrics.active_agents', null)
+            ->assertJsonPath('data.rolling.calls_initiated', 3)
+            ->assertJsonPath('data.rolling.answered', null)
+            ->assertJsonPath('data.rolling.answer_rate', null)
+            ->assertJsonPath('data.today.total_calls', 9);
+
+        $this->travel(20)->minutes();
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.rolling.available', true)
+            ->assertJsonPath('data.rolling.calls_initiated', 0)
+            ->assertJsonPath('data.rolling.answered', 0);
+    }
+
     public function test_today_matches_historical_in_the_report_timezone_and_live_keeps_its_operational_window(): void
     {
         config(['vicidial.report_timezone' => 'Asia/Manila']);
@@ -455,6 +545,8 @@ class ReportsDashboardTest extends TestCase
                 'api_user' => 'report-user',
                 'api_pass' => 'report-pass',
             ]);
+            $this->mock(VicidialHistoricalCallProvider::class)->shouldReceive('withConnection')
+                ->andThrow(new \PDOException('Dialer unavailable', 2002));
             $this->mapCampaign($campaign, $server, 'campaign-a', 'VICICAMP');
             CallSession::factory()->create([
                 'campaign_code' => 'campaign-a',
@@ -484,9 +576,11 @@ class ReportsDashboardTest extends TestCase
 
             $live->assertOk()
                 ->assertJsonPath('data.mode', 'live')
-                ->assertJsonPath('data.rolling.calls_initiated', 1)
-                ->assertJsonPath('data.rolling.answered', 1)
-                ->assertJsonPath('data.rolling.average_talk_seconds', 60)
+                ->assertJsonPath('data.availability.status', 'unavailable')
+                ->assertJsonPath('data.sources.rolling_calls.status', 'unavailable')
+                ->assertJsonPath('data.rolling.calls_initiated', null)
+                ->assertJsonPath('data.rolling.answered', null)
+                ->assertJsonPath('data.rolling.average_talk_seconds', null)
                 ->assertJsonPath('data.time_scope.label', 'Last 15 minutes');
 
             $today = $this->getJson(route('api.reports.today', ['campaign' => 'campaign-a']));

@@ -12,11 +12,12 @@ class RealtimeTelephonyReportService
 {
     public function __construct(
         protected SupervisorOperationalService $operationalService,
+        private VicidialRollingCallReportService $rollingCallReport,
     ) {}
 
     /**
-     * Build a Live or Today report from one normalized Supervisor snapshot and
-     * campaign-scoped CRM events. Remote failures remain visible in sources.
+     * Build a report from one Supervisor snapshot. Live call counts come from
+     * the mapped dialer ledger. Remote failures remain visible in sources.
      *
      * @return array<string, mixed>
      */
@@ -31,9 +32,8 @@ class RealtimeTelephonyReportService
         ));
         $now = now();
         $windowMinutes = max(1, (int) config('vicidial.supervisor.rolling_window_minutes', 15));
-        $rolling = is_array($snapshot['stats']['rolling'] ?? null)
-            ? $snapshot['stats']['rolling']
-            : $this->rollingMetrics($vicidialCampaigns, $now->copy()->subMinutes($windowMinutes), $now, $windowMinutes);
+        $windowEnd = $now->copy()->setTimezone((string) config('vicidial.report_timezone'))->startOfSecond();
+        $windowStart = $windowEnd->copy()->subMinutes($windowMinutes);
         $today = $this->todayMetrics($vicidialCampaigns, $now, $snapshot);
         $snapshotHealth = (string) ($snapshot['health'] ?? 'offline');
         $availabilityStatus = match ($snapshotHealth) {
@@ -41,38 +41,84 @@ class RealtimeTelephonyReportService
             'degraded' => 'degraded',
             default => 'unavailable',
         };
+        $message = $snapshot['routing']['message'] ?? null;
+        $sources = $snapshot['sources'] ?? [];
+        $freshness = $snapshot['freshness'] ?? ['last_success_at' => null, 'stale_after_seconds' => null];
+        $metrics = $snapshot['metrics'] ?? [];
+        $rolling = $this->emptyRolling($windowMinutes, false);
+        if ($mode === 'today') {
+            $rolling = $snapshot['stats']['rolling']
+                ?? $this->rollingMetrics($vicidialCampaigns, $now->copy()->subMinutes($windowMinutes), $now, $windowMinutes);
+        }
+
+        if ($mode === 'live') {
+            $serverId = (int) ($snapshot['server']['id'] ?? 0);
+            $counts = $this->rollingCallReport->report($campaign, $serverId, $windowStart, $windowEnd);
+            if ($counts !== null) {
+                $rolling = [...$rolling, ...$counts, 'available' => true, 'source' => 'vicidial'];
+            }
+            $sources['rolling_calls'] = [
+                'status' => match (true) {
+                    $counts === null => 'unavailable',
+                    $counts['answered'] === null => 'degraded',
+                    default => 'healthy',
+                },
+            ];
+
+            $nativeMetrics = $snapshot['stats']['vicidialRealtime'] ?? [];
+            $agentsAvailable = ($sources['logged_agents']['status'] ?? null) === 'healthy' && isset($nativeMetrics['agents_online']);
+            $metrics = $agentsAvailable ? [...$nativeMetrics, 'active_calls' => $nativeMetrics['agents_in_calls'] ?? null] : [];
+            if (! $agentsAvailable && ($sources['logged_agents']['status'] ?? null) === 'healthy') {
+                $sources['logged_agents']['status'] = 'unavailable';
+            }
+
+            $liveIssues = array_filter([
+                $agentsAvailable ? null : 'VICIdial live agent data is unavailable.',
+                $agentsAvailable && ! isset($metrics['calls_waiting']) ? 'VICIdial waiting calls are unavailable.' : null,
+                match (true) {
+                    $counts === null => 'VICIdial rolling call data is unavailable.',
+                    $counts['answered'] === null => 'Some VICIdial call outcomes have no answer classification.',
+                    default => null,
+                },
+            ]);
+            $hasLiveData = $agentsAvailable || $counts !== null;
+            $availabilityStatus = match (true) {
+                ! $hasLiveData => 'unavailable',
+                $liveIssues !== [] || $snapshotHealth !== 'live' => 'degraded',
+                default => 'live',
+            };
+            $message = $liveIssues === [] ? $message : implode(' ', $liveIssues);
+            $freshness['last_success_at'] = $hasLiveData ? $windowEnd->toIso8601String() : null;
+        }
+        $freshness['status'] = $availabilityStatus;
 
         return [
             'mode' => $mode,
             'time_scope' => $mode === 'today'
                 ? ['label' => 'Today', 'start' => $now->copy()->startOfDay()->toIso8601String(), 'end' => $now->toIso8601String()]
-                : ['label' => 'Last '.$windowMinutes.' minutes', 'start' => $now->copy()->subMinutes($windowMinutes)->toIso8601String(), 'end' => $now->toIso8601String()],
+                : ['label' => $rolling['label'], 'start' => $windowStart->toIso8601String(), 'end' => $windowEnd->toIso8601String()],
             'campaign' => $snapshot['campaign'] ?? null,
             'server' => $snapshot['server'] ?? null,
             'snapshot' => $snapshot,
             'metrics' => [
-                'active_agents' => $snapshot['stats']['agentsOnline'] ?? null,
-                'available_agents' => $snapshot['stats']['agentsAvailable'] ?? null,
-                'paused_agents' => $snapshot['stats']['agentsPaused'] ?? null,
-                'live_calls' => $snapshot['stats']['callsActive'] ?? null,
-                'calls_waiting' => $snapshot['stats']['callsWaiting'] ?? null,
-                'oldest_wait_seconds' => $snapshot['stats']['oldestWaitSeconds'] ?? null,
-                'average_wait_seconds' => $snapshot['stats']['avgWaitTime'] ?? null,
+                'active_agents' => $metrics['agents_online'] ?? null,
+                'available_agents' => $metrics['agents_available'] ?? null,
+                'paused_agents' => $metrics['agents_paused'] ?? null,
+                'live_calls' => $metrics['active_calls'] ?? null,
+                'calls_waiting' => $metrics['calls_waiting'] ?? null,
+                'oldest_wait_seconds' => $metrics['oldest_wait_seconds'] ?? null,
+                'average_wait_seconds' => $metrics['average_wait_seconds'] ?? null,
             ],
             'rolling' => $rolling,
             'today' => $today,
             'agents' => $snapshot['agents'] ?? [],
             'active_calls' => $snapshot['active_calls'] ?? [],
             'queue' => $snapshot['stats']['queue'] ?? null,
-            'sources' => $snapshot['sources'] ?? [],
-            'freshness' => $snapshot['freshness'] ?? [
-                'status' => $availabilityStatus,
-                'last_success_at' => null,
-                'stale_after_seconds' => null,
-            ],
+            'sources' => $sources,
+            'freshness' => $freshness,
             'availability' => [
                 'status' => $availabilityStatus,
-                'message' => $snapshot['routing']['message'] ?? null,
+                'message' => $message,
             ],
         ];
     }

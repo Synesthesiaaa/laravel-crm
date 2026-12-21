@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\CallSession;
 use App\Models\Campaign;
 use App\Models\CampaignVicidialMapping;
 use App\Models\Form;
@@ -10,6 +9,7 @@ use App\Models\FormField;
 use App\Models\User;
 use App\Models\VicidialServer;
 use App\Services\DashboardLayoutService;
+use App\Services\Telephony\VicidialRollingCallReportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -277,16 +277,9 @@ class OperationsInsightsTest extends TestCase
                     'vicidial_campaign_code' => $code,
                 ]);
             }
-            CallSession::factory()->create([
-                'campaign_code' => 'campaign-a',
-                'status' => CallSession::STATUS_COMPLETED,
-                'dialed_at' => now()->subMinutes(5),
-                'answered_at' => now()->subMinutes(5)->addSeconds(10),
-                'ended_at' => now()->subMinutes(5)->addSeconds(70),
-                'call_duration_seconds' => 60,
-                'disposition_code' => 'SALE',
-                'disposition_at' => now()->subMinutes(4),
-            ]);
+            $this->mock(VicidialRollingCallReportService::class)->shouldReceive('report')->once()
+                ->withArgs(fn ($code, $serverId) => $code === 'campaign-a' && $serverId === $server->id)
+                ->andReturn(['calls_initiated' => 1, 'answered' => 1, 'answer_rate' => 100, 'dispositions' => ['SALE' => 1]]);
             $this->app->make(\App\Services\CampaignService::class)->clearCampaignsCache();
             $this->signInAsOperationsRole();
 
@@ -306,6 +299,7 @@ class OperationsInsightsTest extends TestCase
                 ->assertJsonPath('data.reports.mode', 'live')
                 ->assertJsonPath('data.reports.rolling.calls_initiated', 1)
                 ->assertJsonPath('data.reports.rolling.answered', 1)
+                ->assertJsonPath('data.reports.rolling.source', 'vicidial')
                 ->assertJsonPath('data.reports.today.total_calls', 9)
                 ->assertJsonPath('data.reports.today.answered', 4)
                 ->assertJsonMissingPath('data.reports.server')

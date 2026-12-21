@@ -10,7 +10,9 @@
 4. Open **More Filters** when you need **VICIdial Campaigns**, **Disposition Scope**, or **Comparison**.
 5. Select **Refresh Reports**. Review the displayed campaign, period, source health, and freshness before comparing results.
 
-Historical and Today use the same VICIdial sources. Today selects the current calendar day in the report timezone. Figures for an open day are provisional, and the fetch time shows when the CRM received the figures. Live shows operational activity for a rolling window. Mapped VICIdial campaigns and the server's reporting permissions determine the available data.
+Historical and Today use the same VICIdial sources. Today selects the current calendar day in the report timezone. Figures for an open day are provisional, and the fetch time shows when the CRM received the figures. Live shows the current VICIdial agent snapshot and calls started in the rolling window. Mapped VICIdial campaigns and the server's reporting permissions determine the available data.
+
+Live rolling counts come from timestamped VICIdial call logs for the mapped campaigns. The answer rate uses the dialer's answer flags and the attempts in that window. Source Health shows when the live agent or rolling call source is unavailable. A successful empty call window displays zero.
 
 ## What the report metrics mean
 

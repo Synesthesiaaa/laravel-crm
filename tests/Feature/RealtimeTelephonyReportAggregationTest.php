@@ -6,6 +6,7 @@ use App\Models\CallSession;
 use App\Models\User;
 use App\Services\Telephony\RealtimeTelephonyReportService;
 use App\Services\Telephony\SupervisorOperationalService;
+use App\Services\Telephony\VicidialRollingCallReportService;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -71,7 +72,7 @@ final class RealtimeTelephonyReportAggregationTest extends TestCase
             $retrieved++;
         });
 
-        $report = (new RealtimeTelephonyReportService($operational))->dashboard(Request::create('/'), 'today');
+        $report = (new RealtimeTelephonyReportService($operational, app(VicidialRollingCallReportService::class)))->dashboard(Request::create('/'), 'today');
 
         $this->assertSame(120, $report['today']['total_calls']);
         $this->assertSame(60, $report['today']['answered']);
@@ -97,7 +98,7 @@ final class RealtimeTelephonyReportAggregationTest extends TestCase
                 $queryLimits[] = $query->sql;
             }
         });
-        $service = new class($this->mock(SupervisorOperationalService::class)) extends RealtimeTelephonyReportService
+        $service = new class($this->mock(SupervisorOperationalService::class), app(VicidialRollingCallReportService::class)) extends RealtimeTelephonyReportService
         {
             public function roll(array $campaigns, Carbon $from, Carbon $until): array
             {
