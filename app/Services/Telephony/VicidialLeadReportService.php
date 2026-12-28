@@ -4,7 +4,9 @@ namespace App\Services\Telephony;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use PDOException;
 
@@ -48,11 +50,19 @@ class VicidialLeadReportService
         $serverId = $scope->server->getKey();
         $outcomeCodes = $this->dispositionSettings->outcomeDispositionCodes($campaignId);
         $leadGroups = array_fill_keys($outcomeCodes['touched'], 'touched') + array_fill_keys($outcomeCodes['untouched'], 'untouched');
-        $readReport = function (Connection $db) use ($campaigns, $inventoryCampaigns, $report, $filters, $result, $leadGroups, $serverId, &$issue): array {
+        $inventoryKey = 'vicidial_lead_inventory:'.hash('sha256', serialize([
+            $campaignId, $serverId, $scope->server->updated_at, $inventoryCampaigns, $leadGroups,
+        ]));
+        $readReport = function (Connection $db) use ($campaigns, $inventoryCampaigns, $report, $filters, $result, $leadGroups, $inventoryKey, $serverId, &$issue): array {
             $db->getPdo();
-            $inventory = $this->read($serverId, 'inventory', fn () => $this->inventory($db, $inventoryCampaigns, $leadGroups), $issue);
+            $inventory = $this->read($serverId, 'inventory', fn () => Cache::remember($inventoryKey, 60, fn () => [
+                ...$this->inventory($db, $inventoryCampaigns, $leadGroups),
+                'campaigns' => $inventoryCampaigns,
+                'as_of' => now('UTC')->toIso8601String(),
+            ]), $issue);
             if ($inventory !== null) {
-                $result['inventory'] = [...$inventory, 'campaigns' => $inventoryCampaigns, 'as_of' => now($filters['timezone'])->toIso8601String()];
+                $inventory['as_of'] = Carbon::parse($inventory['as_of'], $filters['timezone'])->setTimezone($filters['timezone'])->toIso8601String();
+                $result['inventory'] = $inventory;
             }
 
             $statuses = $campaigns === [] ? null : $this->read($serverId, 'status_definitions', fn () => $this->statuses($db, $campaigns), $issue);

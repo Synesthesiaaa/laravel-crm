@@ -68,11 +68,20 @@ class VicidialLeadReportServiceTest extends TestCase
         $this->assertSame(0, $new['touched']);
 
         $db->table('vicidial_list')->delete();
+        $this->travel(10)->seconds();
+        $input['filters']['campaigns'] = 'CAMP_B';
+        $input['filters']['timezone'] = 'UTC';
+        $cached = $service->report($scope, $input);
+        $this->assertSame(4, $cached['inventory']['total']);
+        $this->assertSame('2026-08-15T02:00:00+00:00', $cached['inventory']['as_of']);
+
+        $this->travel(51)->seconds();
         $empty = $service->report($scope, $input);
         $this->assertSame(0, $empty['inventory']['total']);
         $this->assertSame(0, $empty['inventory']['touched']);
         $this->assertSame(0, $empty['inventory']['untouched']);
         $this->assertSame(2, $empty['inventory']['active_lists']);
+        $this->assertSame('2026-08-15T02:01:01+00:00', $empty['inventory']['as_of']);
     }
 
     public function test_sales_can_use_confirmed_codes_when_the_mapped_database_is_unreachable(): void

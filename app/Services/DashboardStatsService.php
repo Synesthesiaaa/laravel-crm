@@ -7,6 +7,7 @@ use App\Repositories\CampaignRepository;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Closure;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -155,7 +156,12 @@ class DashboardStatsService
             $ttl,
         );
 
-        return Cache::remember($cacheKey, $ttl, function () use ($campaignCode, $periods, $resolvedSalesRules): array {
+        $cached = Cache::get($cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $buildSummary = function () use ($campaignCode, $periods, $resolvedSalesRules): array {
 
             $amountDefinition = $resolvedSalesRules['mode'] === DashboardSalesRuleService::MODE_CUSTOM
                 ? 'Amount uses the configured custom sales rule amount field for qualifying records.'
@@ -237,7 +243,13 @@ class DashboardStatsService
                 'daily' => $aggregate['daily'],
                 'forms' => $formComparisons,
             ];
-        });
+        };
+
+        try {
+            return Cache::lock($cacheKey.':rebuild', 30)->block(8, fn (): array => Cache::remember($cacheKey, $ttl, $buildSummary));
+        } catch (LockTimeoutException) {
+            return Cache::remember($cacheKey, $ttl, $buildSummary);
+        }
     }
 
     /**
@@ -1404,8 +1416,7 @@ class DashboardStatsService
                 ->where('created_at', '>=', $periods['previous']['start'])
                 ->where('created_at', $endOperator, $periods['current']['end'])
                 ->select($source['select'])
-                ->orderBy('id')
-                ->chunk(1000, function ($rows) use (&$result, $periods, $source, $tableName, $sharedTables, &$seen, $resolveAmount): void {
+                ->chunkById(1000, function ($rows) use (&$result, $periods, $source, $tableName, $sharedTables, &$seen, $resolveAmount): void {
                     foreach ($rows as $row) {
                         $amount = $resolveAmount($row, $source);
                         if ($amount === null) {
