@@ -441,6 +441,20 @@ Today and Historical SHALL report lead inventory as of its capture time across t
 - **WHEN** the user selects one mapped VICIdial campaign for call statistics or changes the report dates
 - **THEN** rates follow the call filter and the inventory remains scoped to all enabled mappings of the selected CRM campaign at the displayed capture time
 
+### Requirement: Bounded lead inventory snapshot reuse
+
+Today and Historical MAY reuse a successful lead inventory capture for up to 60 seconds when the CRM campaign, dialer, enabled mappings, and configured lead classifications match. The reported capture time SHALL remain the time at which the underlying inventory was obtained.
+
+#### Scenario: A user changes the call period while the inventory is current
+
+- **WHEN** another report requests the same mapped inventory before the capture expires
+- **THEN** call statistics follow the new report filters and the inventory retains its original capture timestamp
+
+#### Scenario: Inventory needs a new capture
+
+- **WHEN** the snapshot expires or the scope or classification changes
+- **THEN** the next report reads inventory again and a failed read does not become a reusable capture
+
 ### Requirement: Current lead classification by disposition
 
 Today and Historical SHALL classify each current lead by its current VICIdial disposition and the selected CRM campaign's report settings. Untouched SHALL default to NEW until lead groups are saved for that campaign. Statuses outside both configured groups SHALL count as Unclassified. Each disposition row SHALL show its current lead total and group counts. The Lead Lists panel and its visual captures SHALL display only Disposition, Total, and Lead group in the expanded list table.
