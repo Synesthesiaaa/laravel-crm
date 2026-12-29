@@ -94,6 +94,7 @@ Schedule::command('email-campaigns:dispatch-due --recover')->everyMinute()->with
 Schedule::command('email-feedback:maintain')->everyFiveMinutes()->withoutOverlapping();
 
 Schedule::command('users:imports-prune')->hourly()->withoutOverlapping();
+Schedule::command('checkpoints:rollout')->everyMinute()->withoutOverlapping(5)->runInBackground();
 
 // Dispatch durable remote telephony writes and quarantine claims whose worker
 // disappeared after dispatch, since replaying them could duplicate remote work.

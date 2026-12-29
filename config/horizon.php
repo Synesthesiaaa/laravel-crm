@@ -2,6 +2,9 @@
 
 use Illuminate\Support\Str;
 
+$checkpointOnRedis = (env('CHECKPOINT_QUEUE_CONNECTION') ?: env('QUEUE_CONNECTION', 'database')) === 'redis';
+$checkpointProcesses = max(1, min(20, (int) env('CHECKPOINT_CONCURRENCY', 3)));
+
 return [
 
     /*
@@ -200,6 +203,16 @@ return [
     */
 
     'defaults' => [
+        ...($checkpointOnRedis ? ['supervisor-checkpoint' => [
+            'connection' => 'redis',
+            'queue' => [env('CHECKPOINT_QUEUE', 'checkpoint')],
+            'balance' => false,
+            'maxProcesses' => $checkpointProcesses,
+            'memory' => 128,
+            'tries' => 3,
+            'timeout' => 75,
+            'nice' => 5,
+        ]] : []),
         'supervisor-default' => [
             'connection' => 'redis',
             'queue' => ['default'],
@@ -261,6 +274,7 @@ return [
 
     'environments' => [
         'production' => [
+            ...($checkpointOnRedis ? ['supervisor-checkpoint' => ['maxProcesses' => $checkpointProcesses]] : []),
             'supervisor-default' => [
                 'maxProcesses' => 10,
                 'balanceMaxShift' => 1,
@@ -278,6 +292,7 @@ return [
         ],
 
         'local' => [
+            ...($checkpointOnRedis ? ['supervisor-checkpoint' => ['maxProcesses' => 1]] : []),
             'supervisor-default' => [
                 'maxProcesses' => 3,
             ],

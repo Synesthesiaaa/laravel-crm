@@ -61,10 +61,10 @@ class VicidialRollingCallReportService
                         $dispositions[$status] = ($dispositions[$status] ?? 0) + $total;
                     }
 
-                    $flag = $flags['campaign'][$code.':'.$status] ?? $flags['global'][$status] ?? null;
+                    $flag = VicidialAnswerFlags::answered($flags, $code, $status);
                     $answered = match (true) {
-                        $answered === null, ! in_array($flag, ['Y', 'N'], true) => null,
-                        $flag === 'Y' => $answered + $total,
+                        $answered === null, $flag === null => null,
+                        $flag => $answered + $total,
                         default => $answered,
                     };
 
@@ -99,16 +99,8 @@ class VicidialRollingCallReportService
 
     private function answerFlags(Connection $db, int $serverId, array $codes, Collection $counts): array
     {
-        $statuses = $counts->pluck('status')->unique()->values();
-
         try {
-            return [
-                'global' => $db->table('vicidial_statuses')->whereIn('status', $statuses)
-                    ->pluck('human_answered', 'status')->mapWithKeys(fn ($flag, $status) => [strtoupper(trim((string) $status)) => $flag]),
-                'campaign' => $db->table('vicidial_campaign_statuses')->whereIn('campaign_id', $codes)
-                    ->whereIn('status', $statuses)->get(['campaign_id', 'status', 'human_answered'])
-                    ->mapWithKeys(fn (object $row) => [strtoupper(trim($row->campaign_id)).':'.strtoupper(trim($row->status)) => $row->human_answered]),
-            ];
+            return VicidialAnswerFlags::load($db, $codes, $counts->pluck('status')->unique()->values()->all());
         } catch (QueryException|PDOException $exception) {
             $this->logReadFailure($exception, $serverId, 'rolling_answer_statuses');
 

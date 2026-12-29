@@ -59,6 +59,49 @@ final class VicidialHistoricalCallProviderStreamTest extends TestCase
         $this->assertSame(count($identities), count(array_unique($identities)));
     }
 
+    public function test_history_stream_uses_campaign_answer_flags_and_preserves_unknowns(): void
+    {
+        $this->createSourceTable('vicidial_log');
+        $this->createSourceTable('vicidial_closer_log');
+        Schema::create('vicidial_statuses', function (Blueprint $table): void {
+            $table->string('status');
+            $table->string('human_answered');
+        });
+        Schema::create('vicidial_campaign_statuses', function (Blueprint $table): void {
+            $table->string('campaign_id');
+            $table->string('status');
+            $table->string('human_answered');
+        });
+        DB::table('vicidial_statuses')->insert([
+            ['status' => 'SALE', 'human_answered' => 'Y'],
+            ['status' => 'CONTACT', 'human_answered' => 'Y'],
+        ]);
+        DB::table('vicidial_campaign_statuses')->insert(['campaign_id' => 'CAMP_A', 'status' => 'SALE', 'human_answered' => 'N']);
+        DB::table('vicidial_log')->insert([
+            $this->sourceRow(1, '2026-05-18 09:01:00'),
+            [...$this->sourceRow(2, '2026-05-18 09:02:00'), 'status' => 'CONTACT'],
+            [...$this->sourceRow(3, '2026-05-18 09:03:00'), 'status' => 'OTHER'],
+        ]);
+        $campaign = Campaign::factory()->create(['code' => 'stream-classifications']);
+        $server = VicidialServer::factory()->create(['campaign_code' => $campaign->code]);
+        $answered = [];
+        $result = (new SQLiteHistoricalCallProvider)->streamRange(
+            $server,
+            $campaign,
+            ['CAMP_A'],
+            Carbon::parse('2026-05-18 09:00:00'),
+            Carbon::parse('2026-05-18 10:00:00'),
+            function (array $records) use (&$answered): void {
+                foreach ($records as $record) {
+                    $answered[] = $record->humanAnswered;
+                }
+            },
+            1,
+        );
+        $this->assertTrue($result->success);
+        $this->assertSame([false, true, null], $answered);
+    }
+
     private function createSourceTable(string $name): void
     {
         Schema::create($name, function (Blueprint $table): void {

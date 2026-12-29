@@ -12,6 +12,7 @@ A queue stores work; a worker consumes it. A Laravel queue **connection** choose
 | `asterisk` consumer | `AsteriskOriginateJob` | Separate direct AMI job; do not assume ordinary browser dial uses it |
 | `telephony` consumer | History sync and telephony work | Required for timely local history |
 | `telephony-sync` consumer | Durable VICIdial disposition and lead-field outbox | Must use the `database` connection; Horizon's Redis supervisors do not consume it |
+| `checkpoint` consumer | CID Wrapped annual employee snapshots | Inherits the Laravel queue connection. See the [CID Wrapped runbook](cid-wrapped.md). |
 | Horizon | Redis queue management | Configured lanes: default, imports, asterisk, telephony; Linux PCNTL/POSIX required |
 | Dedicated email consumer | Campaign batch and recipient delivery | Separate connection and queue, **one worker**, not covered by Horizon defaults |
 | `ami:listen` | Persistent in-process AMI event stream | A listener, not a queue worker |

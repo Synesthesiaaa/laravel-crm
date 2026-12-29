@@ -61,6 +61,19 @@ Route::middleware('role:Team Leader,Admin,Super Admin')->prefix('admin')->name('
     });
 
     Route::middleware('role:Super Admin')->group(function () {
+        Route::prefix('checkpoint')->name('checkpoint.')
+            ->controller(\App\Http\Controllers\Admin\CheckpointAdminController::class)->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::get('/runs/{run}', 'run')->name('run');
+                Route::get('/summaries/{summary}/preview', 'preview')->middleware('throttle:60,1')->name('preview');
+                Route::middleware('throttle:12,1')->group(function (): void {
+                    Route::post('/settings', 'save')->name('save');
+                    Route::post('/{checkpoint}/generate', 'generate')->name('generate');
+                    Route::post('/{checkpoint}/unpublish', 'unpublish')->name('unpublish');
+                    Route::post('/runs/{run}/retry', 'retry')->name('retry');
+                    Route::post('/runs/{run}/publish', 'publish')->name('publish');
+                });
+            });
         Route::put('configuration/data-master/{campaign}', [\App\Http\Controllers\Admin\AgentDataMasterAccessController::class, 'update'])->name('configuration.data-master.update');
         Route::post('email-campaigns/protected-imports', [\App\Http\Controllers\Admin\ProtectedEmailImportsController::class, 'store'])->name('email-campaigns.protected-imports.store');
         Route::get('email-campaigns/protected-imports/{protectedImport}', [\App\Http\Controllers\Admin\ProtectedEmailImportsController::class, 'show'])->name('email-campaigns.protected-imports.show');

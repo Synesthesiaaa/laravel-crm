@@ -35,6 +35,7 @@ final class AdminNavigation
     public static function superAdminItems(): array
     {
         return [
+            ['route' => 'admin.checkpoint.index', 'label' => 'CRM Checkpoint', 'icon' => 'chart-bar', 'desc' => 'Prepare and publish annual employee recaps'],
             ['route' => 'admin.users.index', 'label' => 'User Access', 'icon' => 'users', 'desc' => 'Manage staff accounts, roles, and telephony credentials'],
             ['route' => 'admin.vicidial-servers.index', 'label' => 'VICIdial Servers', 'icon' => 'server', 'desc' => 'Manage API and database connections'],
             ['route' => 'admin.campaigns.index', 'label' => 'Campaigns', 'icon' => 'building-office', 'desc' => 'Configure CRM campaigns and VICIdial mappings'],

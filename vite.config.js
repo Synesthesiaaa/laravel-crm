@@ -14,6 +14,8 @@ export default defineConfig({
                 'resources/js/app.js',
                 'resources/js/agent-capture-webform-entry.js',
                 'resources/js/operations-insights.js',
+                'resources/css/checkpoint.css',
+                'resources/js/checkpoint.js',
             ],
             hotFile: 'storage/vite.hot',
             refresh: true,

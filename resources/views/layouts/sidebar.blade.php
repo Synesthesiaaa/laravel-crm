@@ -29,6 +29,7 @@
         ['route' => 'dashboard',    'label' => 'Dashboard',    'icon' => 'chart-bar'],
         ['route' => 'records.index','label' => 'Call History', 'icon' => 'clipboard-document-list'],
         ['route' => 'attendance.index','label' => 'Attendance',  'icon' => 'clock'],
+        ['route' => 'checkpoint.index', 'label' => 'Checkpoint', 'icon' => 'chart-bar'],
         ['route' => 'agent.index',    'label' => 'Agent Screen', 'icon' => 'speaker-wave'],
     ];
     $adminItems = \App\Support\AdminNavigation::adminItems();

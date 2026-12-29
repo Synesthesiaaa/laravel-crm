@@ -186,6 +186,7 @@ class VicidialCallHistorySyncService
                     'call_ended_at' => $record->callEndedAt?->toDateTimeString(),
                     'duration_seconds' => $record->durationSeconds,
                     'talk_seconds' => $record->talkSeconds,
+                    'human_answered' => $record->humanAnswered,
                     'wait_seconds' => $record->waitSeconds,
                     'direction' => $record->callDirection,
                     'raw_end_reason' => $record->rawEndReason,
@@ -212,7 +213,7 @@ class VicidialCallHistorySyncService
                 [
                     'vicidial_campaign_id', 'vicidial_list_id', 'lead_id', 'vicidial_user', 'crm_user_id',
                     'phone_number', 'status', 'disposition_code', 'disposition_label', 'call_date',
-                    'call_started_at', 'call_ended_at', 'duration_seconds', 'talk_seconds', 'wait_seconds',
+                    'call_started_at', 'call_ended_at', 'duration_seconds', 'talk_seconds', 'human_answered', 'wait_seconds',
                     'direction', 'raw_end_reason', 'source_updated_at', 'synced_at', 'updated_at',
                 ],
             );

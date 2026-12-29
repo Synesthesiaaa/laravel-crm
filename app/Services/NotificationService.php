@@ -6,6 +6,7 @@ use App\Models\AgentCaptureRecord;
 use App\Models\AttendanceLog;
 use App\Models\CrmCallHistory;
 use App\Models\User;
+use App\Services\Checkpoint\CheckpointRollout;
 use App\Services\Notifications\DailyPerformanceNotificationProvider;
 use App\Services\Notifications\NotificationItem;
 use App\Services\Notifications\NotificationLabelResolver;
@@ -469,12 +470,13 @@ class NotificationService
     {
         $data = is_array($notification->data) ? $notification->data : [];
         $createdAt = $notification->created_at;
+        $checkpoint = $notification->type === CheckpointRollout::NOTIFICATION;
 
         return [
             'id' => 'database:'.$notification->id,
             'key' => 'database:'.$notification->id,
-            'category' => 'supervisor',
-            'source' => (string) ($data['source'] ?? 'Notification'),
+            'category' => $checkpoint ? 'checkpoint' : 'supervisor',
+            'source' => $checkpoint ? 'CRM Checkpoint' : (string) ($data['source'] ?? 'Notification'),
             'title' => (string) ($data['title'] ?? 'Update'),
             'message' => (string) ($data['message'] ?? ''),
             'time' => $createdAt?->diffForHumans() ?? '',
@@ -482,7 +484,7 @@ class NotificationService
             'type' => (string) ($data['type'] ?? 'info'),
             'read' => $notification->read(),
             'detail_available' => true,
-            'preview' => [
+            'preview' => $checkpoint ? [] : [
                 'recipient' => $this->labels->recipient(isset($data['recipient_type']) ? (string) $data['recipient_type'] : null),
             ],
         ];
@@ -494,6 +496,16 @@ class NotificationService
     private function formatDatabaseDetail(DatabaseNotification $notification): array
     {
         $data = is_array($notification->data) ? $notification->data : [];
+        if ($notification->type === CheckpointRollout::NOTIFICATION) {
+            return [
+                'key' => 'database:'.$notification->id,
+                'category' => 'checkpoint',
+                'title' => (string) ($data['title'] ?? 'Your Checkpoint'),
+                'description' => 'Explore your recorded activity, milestones, and achievements.',
+                'action' => route('checkpoint.show', ['year' => (int) $data['year']]),
+                'sections' => [],
+            ];
+        }
         $sender = isset($data['sender_id']) ? $this->labels->user((int) $data['sender_id']) : 'Supervisor';
 
         return [

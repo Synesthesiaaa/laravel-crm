@@ -733,10 +733,38 @@ class DashboardStatsService
         Cache::forget('daily_campaign_report_'.$campaignCode.'_'.now()->toDateString());
     }
 
+    /** @return list<array<string, mixed>> */
+    public function submissionSalesSources(string $campaignCode): array
+    {
+        $rules = $this->resolveSalesContext($campaignCode)['rules'];
+        if ($rules['mode'] === DashboardSalesRuleService::MODE_CUSTOM) {
+            return array_map(fn ($source) => [
+                ...$source,
+                'form_code' => $source['rule']['form_code'],
+            ], $this->dashboardCustomSalesAggregationService->summarySources($rules['forms']));
+        }
+
+        $legacy = $this->resolveMarkedSaleFields($campaignCode);
+
+        return array_map(fn ($source) => [
+            ...$source,
+            'form_code' => $legacy['forms'][$source['table']]['form_code'],
+        ], $this->dashboardSummaryLegacySources($legacy['fields']));
+    }
+
+    public function isSaleSubmission(object $row, array $source): bool
+    {
+        $rule = $source['rule'] ?? null;
+        if ($rule === null) {
+            return $this->sumMarkedSaleValues($row, $source['fields']) !== null;
+        }
+
+        return $this->dashboardCustomSalesAggregationService->matchesConditions(
+            $row, $rule['conditions'], $rule['amount_field'], $rule['trigger'],
+        );
+    }
+
     /**
-     * Resolve the sales configuration once for this service instance so a dashboard
-     * request does not repeatedly query layout and field metadata.
-     *
      * @return array{sales_config: ?array, rules: array<string, mixed>, fingerprint: string}
      */
     private function resolveSalesContext(string $campaignCode): array

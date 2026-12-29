@@ -9,6 +9,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use PDOException;
 use Throwable;
 
 class VicidialHistoricalCallProvider
@@ -258,6 +259,7 @@ class VicidialHistoricalCallProvider
             $query = $this->combinedQuery($connection, $campaignCodes, $this->normalizeFilters([]), false)
                 ->whereBetween('call_date', [$from->toDateTimeString(), $to->toDateTimeString()]);
             $cursor = null;
+            $answerFlags = null;
 
             do {
                 $page = (clone $query)
@@ -272,9 +274,12 @@ class VicidialHistoricalCallProvider
                     break;
                 }
 
-                $records = $rows->map(
-                    fn (object $row): HistoricalCallRecord => $this->normalizeRow($row, $campaign),
-                )->values()->all();
+                $answerFlags ??= $this->readAnswerFlags($connection, $campaignCodes, (int) $server->getKey());
+                $records = $rows->map(function (object $row) use ($campaign, $answerFlags): HistoricalCallRecord {
+                    $row->human_answered = VicidialAnswerFlags::answered($answerFlags, (string) $row->vicidial_campaign_id, (string) $row->raw_status);
+
+                    return $this->normalizeRow($row, $campaign);
+                })->values()->all();
 
                 try {
                     $consume($records);
@@ -398,7 +403,22 @@ class VicidialHistoricalCallProvider
                 : null,
             rawEndReason: $this->nullableString($row->raw_end_reason ?? null),
             sourceTable: $sourceTable,
+            humanAnswered: $row->human_answered ?? null,
         );
+    }
+
+    private function readAnswerFlags(Connection $connection, array $campaigns, int $serverId): array
+    {
+        try {
+            return VicidialAnswerFlags::load($connection, $campaigns);
+        } catch (PDOException $exception) {
+            $this->logger()->warning('vicidial.call_history.answer_flags', 'Human-answer classifications are unavailable.', [
+                'server_id' => $serverId,
+                'error_class' => $exception::class,
+            ]);
+
+            return [];
+        }
     }
 
     /**

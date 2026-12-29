@@ -32,6 +32,7 @@ final readonly class HistoricalCallRecord
         public ?int $waitSeconds,
         public ?string $rawEndReason,
         public string $sourceTable,
+        public ?bool $humanAnswered = null,
     ) {}
 
     public function withCrmUser(?User $user): self
@@ -65,6 +66,7 @@ final readonly class HistoricalCallRecord
             waitSeconds: $this->waitSeconds,
             rawEndReason: $this->rawEndReason,
             sourceTable: $this->sourceTable,
+            humanAnswered: $this->humanAnswered,
         );
     }
 
@@ -95,6 +97,7 @@ final readonly class HistoricalCallRecord
             waitSeconds: $this->waitSeconds,
             rawEndReason: $this->rawEndReason,
             sourceTable: $this->sourceTable,
+            humanAnswered: $this->humanAnswered,
         );
     }
 

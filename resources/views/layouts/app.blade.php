@@ -179,7 +179,7 @@
                                             <template x-if="n.category === 'performance'"><x-icon name="chart-bar" class="w-4 h-4" /></template>
                                             <template x-if="n.category === 'attendance'"><x-icon name="clock" class="w-4 h-4" /></template>
                                             <template x-if="n.category === 'call_form'"><x-icon name="document-text" class="w-4 h-4" /></template>
-                                            <template x-if="n.category === 'supervisor' || !n.category"><x-icon name="bell" class="w-4 h-4" /></template>
+                                            <template x-if="n.category === 'supervisor' || n.category === 'checkpoint' || !n.category"><x-icon name="bell" class="w-4 h-4" /></template>
                                         </div>
                                         <div class="flex-1 min-w-0">
                                             <div class="flex items-center justify-between gap-2">
@@ -216,6 +216,7 @@
                                         <span x-show="detail?.range?.label"><span class="font-semibold">Business hours:</span> <span x-text="detail?.range?.label || ''"></span></span>
                                     </div>
                                 </div>
+                                <a x-show="detail?.category === 'checkpoint' && detail?.action" :href="detail?.action" data-no-soft-nav class="btn-primary">Open Checkpoint</a>
                                 <template x-for="(section, sectionIndex) in (detail?.sections || [])" :key="section.title + sectionIndex">
                                     <section class="notification-detail-section">
                                         <h4 class="text-sm font-semibold text-[var(--color-on-surface)]" x-text="section.title"></h4>

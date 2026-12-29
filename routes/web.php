@@ -57,6 +57,14 @@ Route::get('api/telephony/health', \App\Http\Controllers\Api\TelephonyHealthCont
 Route::get('api/websocket/health', \App\Http\Controllers\Api\WebsocketHealthController::class)->name('api.websocket.health');
 
 Route::middleware('auth')->group(function () {
+    Route::prefix('checkpoint')->name('checkpoint.')
+        ->withoutMiddleware(\App\Http\Middleware\AuditUserActivity::class)
+        ->controller(\App\Http\Controllers\CheckpointController::class)->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::get('/{year}', 'show')->whereNumber('year')->name('show');
+            Route::post('/{year}/progress', 'progress')->whereNumber('year')->middleware('throttle:120,1')->name('progress');
+            Route::post('/{year}/dismiss', 'dismiss')->whereNumber('year')->middleware('throttle:20,1')->name('dismiss');
+        });
     Route::get('agent-webforms/{campaign}', [\App\Http\Controllers\AgentCaptureWebformController::class, 'show'])
         ->name('agent-webforms.show')
         ->where('campaign', '[a-z0-9_]+')

@@ -23,9 +23,21 @@ class EmailCampaignMigrationTest extends TestCase
         $template = EmailTemplate::create(['created_by_user_id' => $actor->id, 'name' => 'Legacy message', 'subject' => 'Legacy subject', 'html_body' => 'Original plain text']);
         $campaign = EmailCampaign::create(['created_by_user_id' => $actor->id, 'email_template_id' => $template->id, 'name' => 'Legacy campaign', 'purpose' => 'marketing', 'attachment_mode' => 'none', 'status' => 'draft', 'recipient_count' => 1]);
         EmailCampaignRecipient::create(['email_campaign_id' => $campaign->id, 'email' => 'legacy@example.com', 'status' => 'pending']);
-        $this->artisan('migrate:rollback', ['--step' => 5, '--force' => true])->assertSuccessful();
+        $emailMigrations = [
+            'database/migrations/2026_11_11_100000_extend_email_campaign_lifecycle.php',
+            'database/migrations/2026_11_11_100100_create_email_audience_management.php',
+            'database/migrations/2026_11_11_100200_add_email_feedback_and_suppressions.php',
+            'database/migrations/2026_11_11_100300_create_protected_email_imports.php',
+            'database/migrations/2026_11_11_100400_add_email_approval_preparation.php',
+        ];
+        $this->artisan('migrate:rollback', [
+            '--path' => $emailMigrations,
+            '--step' => DB::table('migrations')->count(),
+            '--force' => true,
+        ])->assertSuccessful();
         $this->assertFalse(Schema::hasTable('email_campaign_attempts'));
         $this->assertFalse(Schema::hasColumn('email_campaigns', 'management_version'));
+        $this->assertTrue(Schema::hasTable('checkpoints'));
         $this->assertSame('Legacy campaign', DB::table('email_campaigns')->where('id', $campaign->id)->value('name'));
         $this->assertDatabaseCount('email_campaign_recipients', 1);
         $this->artisan('migrate', ['--force' => true])->assertSuccessful();
