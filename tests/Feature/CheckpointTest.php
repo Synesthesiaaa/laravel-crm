@@ -26,6 +26,19 @@ class CheckpointTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_checkpoint_migration_can_resume_without_recreating_existing_schema(): void
+    {
+        $checkpoint = $this->edition();
+        Schema::table('telephony_call_histories', fn ($table) => $table->dropIndex('checkpoint_calls_user_report_period'));
+
+        $migration = require database_path('migrations/2026_12_29_000001_create_checkpoint_tables.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertDatabaseHas('checkpoints', ['id' => $checkpoint->id]);
+        $this->assertTrue(Schema::hasIndex('telephony_call_histories', 'checkpoint_calls_user_report_period'));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
